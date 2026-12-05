@@ -1,0 +1,25 @@
+# Ksarovar validator client (Prysm validator) for node %i.
+# Only for nodes that have a wallet in secrets/validators/node%i.
+# NEVER run the same validator keys on two machines: that gets them slashed.
+[Unit]
+Description=Ksarovar validator client (node %i)
+Wants=ksarovar-cl@%i.service
+After=ksarovar-cl@%i.service
+
+[Service]
+Type=simple
+User=ksarovar
+Group=ksarovar
+WorkingDirectory=/opt/ksarovar
+ExecStart=/opt/ksarovar/scripts/net.sh run vc %i
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=60
+KillSignal=SIGTERM
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

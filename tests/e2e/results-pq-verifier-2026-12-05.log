@@ -1,0 +1,13 @@
+==> build and deploy the verifier
+  PASS  verifier deployed (yes)
+==> sign with the wallet core
+==> verify on chain
+  PASS  addressOf(publicKey) = signer (0xb69aB0183b8B8f78D4766Bdf2DFAb33b88e1664d)
+  PASS  valid signature (true)
+  PASS  another account's valid signature, checked for its own address (true)
+  PASS  changed message (false)
+  PASS  claimed for another address (false)
+  PASS  signature of another key with this key (false)
+  PASS  tampered signature (false)
+  PASS  truncated public key (false)
+9 passed, 0 failed

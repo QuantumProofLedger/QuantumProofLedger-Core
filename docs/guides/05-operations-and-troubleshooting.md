@@ -1,0 +1,119 @@
+# 05 – Daily operations and troubleshooting
+
+Commands are shown for the local network. On a production server, run them as
+the `ksarovar` user in `/opt/ksarovar`, and use `systemctl` / `journalctl`
+instead of `net.sh start/stop/logs` (guide 02).
+
+## 1. Is the network healthy?
+
+```bash
+scripts/net.sh status
+```
+
+```
+node   el   cl   vc   elPeer elBlock    clPeer   headSlot justified  finalized
+node1  up   up   up   4      1203       4        1210     36         35
+...
+wall-clock slot: 1210
+```
+
+| Column | Healthy when |
+|---|---|
+| `el` `cl` `vc` | `up` (`vc` = `n/a` on nodes without validators) |
+| `elPeer` `clPeer` | number of other nodes (never 0) |
+| `elBlock` | rising; a bit lower than `headSlot` is normal (empty slots have no block) |
+| `headSlot` | equal to `wall-clock slot`, or 1 below |
+| `justified` / `finalized` | rising by 1 every 6.4 minutes; `finalized` = `justified` − 1 |
+
+Validators: `scripts/validator-status.sh <set-name or deposit file>`.
+
+## 2. Logs
+
+```bash
+scripts/net.sh logs 3 el      # execution client of node 3   (el | cl | vc)
+```
+
+Files: `network/nodeN/logs/el.log`, `cl.log`, `vc.log`. Production: `journalctl -u ksarovar-cl@N -f`.
+
+## 3. Stopping and restarting: the rules
+
+1. **Restart one node at a time.** Wait until it shows `headSlot` ≈ `wall-clock slot` again before the next.
+   ```bash
+   scripts/net.sh restart 3
+   ```
+2. **Never stop all nodes at once** (except a quick restart of a test network).
+   A beacon node restarts from its last justified checkpoint and normally gets
+   newer blocks from peers that kept running. If every node was stopped for
+   more than a few minutes, none of them has those blocks in memory. New blocks
+   are then refused by fork choice and the chain stays stuck. This was observed
+   on the devnet (TEST-REPORT.md §7). The only tested way out is a new genesis,
+   which is acceptable on a devnet and not on a real network.
+3. **Keep 2/3 of the stake online.** With 4 equal nodes, at most 1 may be down.
+   With 2 down, blocks continue but nothing is finalized, and deposits and exits wait.
+4. Stop order is always validator → beacon → execution (`net.sh stop` does this). Start order is the reverse.
+
+## 4. Move validators to another node
+
+A key must never sign in two places. Do it in this order:
+
+```bash
+# on the OLD node
+scripts/net.sh stop-vc 2
+HOME=.toolchain/home bin/validator slashing-protection-history export --accept-terms-of-use \
+  --datadir network/node2/vc --slashing-protection-export-dir .tmp/sp-export
+```
+
+1. **Wait at least 2 epochs (13 minutes).** `scripts/validator-status.sh` shows the balance going down slightly. That is expected and proves the key is not signing anymore.
+2. Remove the keys from the old wallet (`bin/validator accounts delete --delete-public-keys 0x…`), or simply never start that validator client again.
+3. On the NEW node: import the slashing-protection file, then the keys, then start:
+
+```bash
+HOME=.toolchain/home bin/validator slashing-protection-history import --accept-terms-of-use \
+  --datadir network/node5/vc --slashing-protection-json-file .tmp/sp-export/slashing_protection.json
+scripts/import-validators.sh <set> 5        # or copy the wallet for a nodeN set
+```
+
+> Moving validators has not yet been exercised on the devnet.
+
+## 5. Backups
+
+| What | Why | Where |
+|---|---|---|
+| validator mnemonics (`secrets/validator-mnemonic.txt`, `secrets/validators/*/mnemonic.txt`) | recreate validator keys | offline, never on servers |
+| treasury and operator keystores (`secrets/el-keystore/`, `el-passwords/`) | control the KSR | offline / encrypted |
+| `secrets/` on each server | node identity, wallet | encrypted backup |
+| `network/nodeN/vc/validator.db` | slashing protection | after every change of keys |
+| `configs/` | genesis, peer list | anywhere (public) |
+
+Chain data (`network/nodeN/el`, `cl`) does not need a backup. A wiped node
+re-syncs from its peers: `net.sh stop N`, `net.sh init N`, `net.sh start N`.
+Do **not** run `init` on a validator node without keeping `network/nodeN/vc`.
+`init` erases it, and with it the slashing protection.
+
+## 6. Upgrading the software
+
+1. Build the new version (`scripts/build.sh`) and compare `sha256sum bin/ksarovar` across servers.
+2. Restart node by node (rule 3.1), the execution client first:
+   `scripts/net.sh stop-el N && scripts/net.sh start-el N`, then the beacon node the same way.
+3. A change of chain rules (a new fork) needs all nodes upgraded **before** the
+   fork's activation time. That is a planned network upgrade and needs its own plan.
+
+## 7. Common problems
+
+| Symptom | Likely cause | What to do |
+|---|---|---|
+| `gen-genesis.sh` ends with `FAIL` lines | settings in `values.env` / `allocations.json` don't add up, or keys missing | read the failing check; e.g. allocations must have exactly one `REMAINDER`; run `gen-keys.sh` first |
+| `node3 is running; stop it first` on init | init would erase a running node | `scripts/net.sh stop 3` first |
+| `elPeer`/`clPeer` = 0 | wrong IP in `p2p.json`, firewall, or `NETRESTRICT` excludes the peers | check `configs/generated/p2p.json` is the same everywhere; `nc -vz <ip> 30303` and `13000` from the other server |
+| `headSlot` far behind `wall-clock slot`, but rising | the node is syncing | wait; a node catches up in minutes on a small chain |
+| `headSlot` frozen on **every** node | all nodes were stopped too long (rule 3.2), or more than 2/3 of validators are offline from genesis | devnet: reset (guide 01, step 9). Check that validator clients run: `vc` column |
+| `finalized` stops rising | more than 1/3 of the stake offline | start the missing nodes / validator clients |
+| validator stays `pending deposit` | its deposit block is not finalized yet, or finality is stalled | wait about 13 minutes; check `finalized` rises |
+| validator `active` but balance falls | its validator client is not running, or runs on a node that is not synced | `net.sh status` (`vc` column), `net.sh logs N vc` |
+| vc log: `No responsive beacon node found` | the beacon node is syncing, or its execution client is missing or behind | check the node's `cl` and `el` logs |
+| el log: `Refusing too deep reorg` | Geth's default reorg limit (32) | `net.sh` already runs `--engine.maxreorgdepth 0`; restart the EL with the current script |
+| transaction stays pending | max priority fee 0, or a nonce gap | use a tip ≥ 1 wei; check `eth_getTransactionCount` pending vs latest |
+| `address already in use` | another program (or an old node) uses the port | `lsof -i :8545` (change ports in `values.env` if needed) |
+| `cannot find GOROOT` / odd errors after `source scripts/env.sh` | the script was sourced from zsh | run scripts directly (`scripts/x.sh`) or inside `bash` |
+| computer very slow | 12+ programs on an 8 GB machine | use 16 GB, or run fewer nodes (`NODE_COUNT` before genesis) |
+| strange timing errors | the system clock is wrong | enable NTP (`timedatectl` on Linux) |
