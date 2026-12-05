@@ -1,0 +1,24 @@
+# Ksarovar beacon node (Prysm beacon-chain) for node %i.
+[Unit]
+Description=Ksarovar beacon node (node %i)
+Wants=network-online.target ksarovar-el@%i.service
+After=network-online.target ksarovar-el@%i.service
+
+[Service]
+Type=simple
+User=ksarovar
+Group=ksarovar
+WorkingDirectory=/opt/ksarovar
+ExecStart=/opt/ksarovar/scripts/net.sh run cl %i
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=180
+KillSignal=SIGTERM
+LimitNOFILE=65536
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,29 @@
+# Ksarovar execution client (customised geth) for node %i.
+# Install: see docs/guides/02-production-setup.md
+#   sudo cp deploy/systemd/ksarovar-*@.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now ksarovar-el@3 ksarovar-cl@3 ksarovar-vc@3
+[Unit]
+Description=Ksarovar execution client (node %i)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=ksarovar
+Group=ksarovar
+WorkingDirectory=/opt/ksarovar
+ExecStart=/opt/ksarovar/scripts/net.sh run el %i
+Restart=on-failure
+RestartSec=10
+# geth flushes its state on shutdown; give it time instead of killing it.
+TimeoutStopSec=300
+KillSignal=SIGTERM
+LimitNOFILE=65536
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

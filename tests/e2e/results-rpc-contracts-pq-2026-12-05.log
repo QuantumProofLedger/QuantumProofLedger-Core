@@ -1,0 +1,50 @@
+RPC identity and basics (node1, HTTP)
+  PASS  eth_chainId (0x22c1)
+  PASS  net_version (8897)
+  PASS  web3_clientVersion (ksarovar/v1.17.11-stable-ksr0.1.0/darwin-amd64/go1.27.4)
+  PASS  net_peerCount (3)
+  PASS  eth_blockNumber (386)
+  PASS  eth_getBlockByNumber (fee recipient 0x36bb30f4861fa276095316397c3562585fcc11e5)
+  PASS  eth_getBalance dev = 9822.719559445598145557 KSR
+  PASS  dev address is derived from its ML-DSA-44 key (0xb69aB0183b8B8f78D4766Bdf2DFAb33b88e1664d)
+  PASS  WebSocket eth_chainId (8897)
+  PASS  IPC eth_chainId (8897)
+Post-quantum KSR transfer + propagation
+  PASS  eth_estimateGas (plain transfer: 21000 + 71712 ML-DSA-44 authentication) (92712)
+  PASS  raw transaction envelope type (0x10)
+  PASS  raw transaction size 3784 bytes
+  PASS  eth_sendRawTransaction (0x5fb8ce1817ea69d80547da057af22aed0fe1b79e8f45a2402b76c918001b00dc)
+  PASS  transaction propagated to node2 (yes)
+  PASS  transaction propagated to node3 (yes)
+  PASS  transaction propagated to node4 (yes)
+  PASS  receipt status (0x1)
+  PASS  receipt type (0x10)
+  PASS  receipt gasUsed (92712)
+  PASS  eth_getTransactionByHash from (0xb69ab0183b8b8f78d4766bdf2dfab33b88e1664d)
+  PASS  transaction carries the 1312-byte public key (1312)
+  PASS  transaction carries the 2420-byte signature (2420)
+  PASS  block 387 identical on node2 (0xb2a9c15fc9a51ac87b86cae87f709688584efb0a7eb317dcbc38beea9660b7c7)
+  PASS  block 387 identical on node3 (0xb2a9c15fc9a51ac87b86cae87f709688584efb0a7eb317dcbc38beea9660b7c7)
+  PASS  block 387 identical on node4 (0xb2a9c15fc9a51ac87b86cae87f709688584efb0a7eb317dcbc38beea9660b7c7)
+  PASS  recipient balance +1.5 KSR (read from node3) (1500000000000000000)
+  PASS  fee paid in KSR: 741696 wei (base fee burned, tip to fee recipient)
+The network refuses secp256k1 and tampered transactions
+  PASS  EIP-1559 (secp256k1) transaction rejected
+  PASS  legacy (secp256k1) transaction rejected
+  PASS  tampered ML-DSA-44 signature rejected
+Solidity contract (compiled with Foundry, deployed with ML-DSA-44)
+  PASS  contract deployed at 0x052f6510b2aF167e6e5DB552d7CCDd71FE9FD7Fe
+  PASS  eth_getCode returns runtime code (3860 hex chars)
+  PASS  eth_estimateGas contract call (233532)
+  PASS  sign() receipt status (0x1)
+  PASS  receipt contains the Signed event (1)
+  PASS  eth_call count() on node4 (1)
+  PASS  contract balance holds the KSR tip (0.250000000000000000)
+  PASS  eth_getLogs finds the Signed event (1)
+  PASS  stored entry author (msg.sender = ML-DSA-44 address) (0xb69ab0183b8b8f78d4766bdf2dfab33b88e1664d)
+VERIFY_MLDSA44 precompile (0x12, EIP-8355 interface)
+  PASS  eth_call 0x12 with a valid signature (0x0000000000000000000000000000000000000000000000000000000000000001)
+  PASS  eth_call 0x12 with a tampered message (0x0000000000000000000000000000000000000000000000000000000000000000)
+  PASS  eth_estimateGas precompile call (245009)
+
+43 passed, 0 failed

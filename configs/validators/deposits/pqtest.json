@@ -1,0 +1,12 @@
+[
+ {
+  "pubkey": "a3519f88aac78b7429856bc4b85e96b58db43412a9f860e9a9e10d302ddbdcf5790e9f2478df54a3f6e95bb4a135f476",
+  "withdrawal_credentials": "010000000000000000000000b69ab0183b8b8f78d4766bdf2dfab33b88e1664d",
+  "amount": 32000000000,
+  "signature": "ac453b3c3773ab050a5aaa5695a2f93c9d7ff6b5e9b3e8dd43a02689ce27be0ac437c80c625605c4d809b0254ce873470d16b1a52b39a37a3b2b14c1346ae765c42e68a9ae0698e59e28ee5e7fb858a8afcca5be81ddda88312a368eea2da251",
+  "deposit_data_root": "1431f0ba6fc524e2f6ece1645d58a999d35253cf3f3279ce02a5881740002bc1",
+  "fork_version": "100022c1",
+  "network_name": "ksarovar",
+  "derivation_path": "m/12381/3600/0/0/0"
+ }
+]

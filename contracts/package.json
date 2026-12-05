@@ -1,0 +1,14 @@
+{
+  "name": "ksarovar-hardhat-example",
+  "private": true,
+  "description": "Hardhat 2 example targeting the Ksarovar devnet",
+  "scripts": {
+    "compile": "hardhat compile",
+    "deploy:ksarovar": "hardhat run scripts/deploy.js --network ksarovar"
+  },
+  "devDependencies": {
+    "@nomicfoundation/hardhat-ethers": "^3.1.4",
+    "ethers": "^6.17.0",
+    "hardhat": "^2.30.0"
+  }
+}

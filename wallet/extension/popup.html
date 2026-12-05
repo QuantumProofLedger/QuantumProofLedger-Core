@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Ksarovar Wallet</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="popup">
+  <header>
+    <div class="logo">K</div>
+    <h1>Ksarovar Wallet</h1>
+    <span class="net" id="net"></span>
+  </header>
+  <main>
+    <section id="v-loading"><p class="muted"><span class="spinner"></span> Loading…</p></section>
+
+    <section id="v-welcome" class="hidden">
+      <div class="card">
+        <h2>Post-quantum wallet</h2>
+        <p>Accounts on Ksarovar use ML-DSA-44 (FIPS 204) signatures, which stay secure against quantum computers. Ethereum keys and MetaMask accounts don't work here.</p>
+        <div class="row"><button class="primary" id="go-create">Create a new account</button></div>
+        <div class="row"><button id="go-import">Import a seed or keystore</button></div>
+      </div>
+    </section>
+
+    <section id="v-create" class="hidden">
+      <div class="card">
+        <h2>Create an account</h2>
+        <p class="muted">The password encrypts the key on this computer. It can't be recovered; the seed backup on the next screen can.</p>
+        <label for="c-pw">Password (at least 8 characters)</label>
+        <input id="c-pw" type="password" autocomplete="new-password">
+        <label for="c-pw2">Repeat the password</label>
+        <input id="c-pw2" type="password" autocomplete="new-password">
+        <div class="error" id="c-err"></div>
+        <div class="row"><button class="back">Back</button><button class="primary" id="c-go">Create</button></div>
+      </div>
+    </section>
+
+    <section id="v-backup" class="hidden">
+      <div class="card">
+        <h2>Back up your seed</h2>
+        <div class="warn">This 32-byte seed is the whole private key. Anyone who has it can take your KSR. Write it down and keep it offline. It is shown only now (Settings can show it again with your password).</div>
+        <div class="msgbox mono" id="b-seed"></div>
+        <p class="muted">Address: <span class="mono" id="b-addr"></span></p>
+        <label><input type="checkbox" id="b-ok" style="width:auto"> I have saved the seed</label>
+        <div class="row"><button class="primary" id="b-done" disabled>Continue</button></div>
+      </div>
+    </section>
+
+    <section id="v-import" class="hidden">
+      <div class="card">
+        <h2>Import an account</h2>
+        <div class="tabs"><button id="i-tab-seed" class="on">Seed</button><button id="i-tab-ks">Keystore file</button></div>
+        <div id="i-seed-box">
+          <label for="i-seed">Seed (64 hex characters)</label>
+          <textarea id="i-seed" spellcheck="false" autocomplete="off"></textarea>
+        </div>
+        <div id="i-ks-box" class="hidden">
+          <label for="i-ks-file">Keystore JSON (from ksr-keygen or ksr-wallet new)</label>
+          <input id="i-ks-file" type="file" accept=".json,application/json">
+          <textarea id="i-ks" spellcheck="false" placeholder="…or paste the JSON here"></textarea>
+          <label for="i-ks-pw">Keystore password</label>
+          <input id="i-ks-pw" type="password" autocomplete="off">
+        </div>
+        <label for="i-pw">New wallet password (at least 8 characters)</label>
+        <input id="i-pw" type="password" autocomplete="new-password">
+        <label for="i-pw2">Repeat the password</label>
+        <input id="i-pw2" type="password" autocomplete="new-password">
+        <div class="error" id="i-err"></div>
+        <div class="row"><button class="back">Back</button><button class="primary" id="i-go">Import</button></div>
+      </div>
+    </section>
+
+    <section id="v-unlock" class="hidden">
+      <div class="card">
+        <h2>Unlock</h2>
+        <p class="muted mono" id="u-addr"></p>
+        <label for="u-pw">Password</label>
+        <input id="u-pw" type="password" autocomplete="current-password">
+        <div class="error" id="u-err"></div>
+        <div class="row"><button class="primary" id="u-go">Unlock</button></div>
+      </div>
+    </section>
+
+    <section id="v-main" class="hidden">
+      <div class="card">
+        <div class="muted">Balance</div>
+        <div class="balance"><span id="m-bal">…</span> KSR</div>
+        <div class="addr"><span class="mono" id="m-addr"></span><button id="m-copy" title="Copy address">Copy</button></div>
+        <div class="muted" id="m-block"></div>
+        <div class="error" id="m-err"></div>
+        <div class="row"><button class="primary" id="m-send">Send</button><button id="m-lock">Lock</button><button id="m-settings">Settings</button></div>
+      </div>
+      <div class="tabs"><button id="t-activity" class="on">Activity</button><button id="t-sites">Connected sites</button></div>
+      <div class="card" id="m-activity-card"><ul class="list" id="m-activity"></ul></div>
+      <div class="card hidden" id="m-sites-card"><ul class="list" id="m-sites"></ul></div>
+    </section>
+
+    <section id="v-send" class="hidden">
+      <div class="card">
+        <h2>Send KSR</h2>
+        <label for="s-to">To address</label>
+        <input id="s-to" spellcheck="false" autocomplete="off" placeholder="0x…">
+        <label for="s-amount">Amount (KSR)</label>
+        <input id="s-amount" inputmode="decimal" autocomplete="off" placeholder="0.0">
+        <details><summary class="muted">Advanced</summary>
+          <label for="s-data">Data (hex, optional)</label>
+          <textarea id="s-data" spellcheck="false" placeholder="0x"></textarea>
+        </details>
+        <div class="error" id="s-err"></div>
+        <div class="row"><button class="back-main">Cancel</button><button class="primary" id="s-review">Review</button></div>
+      </div>
+    </section>
+
+    <section id="v-review" class="hidden">
+      <div class="card">
+        <h2>Confirm</h2>
+        <dl id="r-details"></dl>
+        <div class="warn hidden" id="r-warn"></div>
+        <div class="error" id="r-err"></div>
+        <div class="row"><button class="back-main">Cancel</button><button class="primary" id="r-go">Sign &amp; send</button></div>
+      </div>
+    </section>
+
+    <section id="v-sent" class="hidden">
+      <div class="card">
+        <h2 id="d-title">Sent</h2>
+        <p class="muted">Transaction</p>
+        <p class="mono" id="d-hash"></p>
+        <p id="d-status"><span class="spinner"></span> Waiting for a block…</p>
+        <div class="row"><button class="primary back-main">Done</button></div>
+      </div>
+    </section>
+
+    <section id="v-settings" class="hidden">
+      <div class="card">
+        <h2>Network</h2>
+        <label for="st-rpc">Node RPC URL</label>
+        <input id="st-rpc" spellcheck="false">
+        <label for="st-chain">Chain ID</label>
+        <input id="st-chain" inputmode="numeric">
+        <label for="st-lock">Lock after (minutes without use)</label>
+        <input id="st-lock" inputmode="numeric">
+        <div class="error" id="st-err"></div>
+        <div class="row"><button class="back-main">Back</button><button class="primary" id="st-save">Save</button></div>
+      </div>
+      <div class="card">
+        <h2>Backup</h2>
+        <div class="row"><button id="st-export">Download keystore</button></div>
+        <label for="st-pw">Password (to show the seed)</label>
+        <input id="st-pw" type="password" autocomplete="current-password">
+        <div class="row"><button id="st-reveal">Show seed</button></div>
+        <div class="msgbox mono hidden" id="st-seed"></div>
+        <div class="error" id="st-err2"></div>
+      </div>
+      <div class="card">
+        <h2>Remove wallet</h2>
+        <p class="muted">Deletes the encrypted key from this browser. Without the seed or keystore backup the funds are lost.</p>
+        <label for="st-rm">Type REMOVE to confirm</label>
+        <input id="st-rm" autocomplete="off">
+        <div class="row"><button class="danger" id="st-remove">Remove wallet</button></div>
+        <div class="error" id="st-err3"></div>
+      </div>
+      <p class="muted" id="st-version"></p>
+    </section>
+  </main>
+  <script src="common.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

@@ -1,0 +1,46 @@
+# Ksarovar security notes
+
+## 1. Controls in place (devnet)
+
+| Area | Control |
+|---|---|
+| Validator keys | Generated locally from a fresh mnemonic, never the public default. EIP-2335 keystores (scrypt) in Prysm wallets with random 256-bit passwords. `secrets/` is mode 0700 and its files 0600. Each node holds only its own 16 keys. |
+| Slashing protection | Prysm's validator DB (`network/nodeN/vc`). The procedure for moving keys is in guides/05-operations-and-troubleshooting.md §4. |
+| Execution keys | ML-DSA-44 accounts in `ksarovar-pq-keystore` v1 files (scrypt N=2¹⁸ + AES-256-GCM, header bound as additional data) with random 256-bit passwords. The treasury key is never written in plaintext. Plaintext 32-byte seeds exist only for node1..4 and dev, in `secrets/devnet-private-keys.env` (`NAME_PQ_SEED`), for devnet tooling. |
+| Transaction signatures | Post-quantum ML-DSA-44 (FIPS 204) only; ECDSA transactions are rejected by the pool, block validation and RPC. The signature covers the public key and uses the context `ksarovar/tx/v1`, so message signatures can never be replayed as transactions. Details: [POST-QUANTUM.md](POST-QUANTUM.md). |
+| Browser wallet | Seed encrypted at rest (same keystore format); while unlocked held only in `chrome.storage.session` (memory, extension-only); auto-lock after 15 minutes; per-site connection approval and per-request approval windows; the site's origin comes from Chrome, not the page; chain ID checked against the node before signing. Details: [WALLET.md](WALLET.md) §4. |
+| Engine API | Per-node 256-bit JWT secret (0600), bound to 127.0.0.1, vhost `localhost`. |
+| JSON-RPC | Bound to 127.0.0.1. HTTP exposes only `eth,net,web3,txpool`; WebSocket only on node1. `admin`/`debug`/`personal` are not exposed over HTTP/WS; admin is IPC-only (file permissions). No unlocked accounts. HTTP vhosts restricted to `localhost,127.0.0.1` (DNS-rebinding protection). CORS `*` on node1 only, for browser-based tools on localhost (the Ksarovar Wallet extension itself needs no CORS: it holds a host permission). |
+| Beacon/validator APIs | gRPC and REST bound to 127.0.0.1. |
+| P2P | All listeners on 127.0.0.1 (verified with `lsof`). EL discovery off with `--netrestrict 127.0.0.1/32` and static/trusted peers. CL `--no-discovery` with static peers. `maxpeers 10`. No Ethereum bootnodes are contacted: the fork replaced upstream's always-on discv5 mainnet bootnodes. |
+| Network isolation | Chain ID 8897 (EIP-155 replay protection) and Ksarovar-only fork versions (BLS domain separation, distinct fork digest). The client refuses to start on an empty database instead of falling back to the Ethereum mainnet genesis. |
+| Genesis integrity | `ksarovar init` validates any chain-8897 genesis against the compiled chain rules, system contracts and deposit-contract code. `ksr-check` cross-validates EL/CL genesis. The deposit contract code was verified against Ethereum mainnet (two independent RPCs, codehash pinned in tests). |
+| Supply chain | Go toolchain, Prysm, Foundry and the upstream Geth tarball are pinned and SHA-256 verified. The Geth diff is reviewable in `patches/`. |
+
+## 2. Never
+
+* Expose ports 8551 (Engine API), 4000 (Prysm gRPC), 3500 (beacon API), metrics ports, or admin/debug RPC to the internet.
+* Run the same validator key on two nodes at the same time (slashing).
+* Copy `secrets/` off the machine. Back up the validator mnemonic offline: it controls all 64 validators.
+* Reuse devnet keys, mnemonic or accounts on a public network. This includes the devnet seeds in `secrets/devnet-private-keys.env` and wallets that imported them. (During the post-quantum work the devnet seeds were printed once into a debugging transcript, so treat them as public.)
+* Import a Ksarovar seed into any tool you have not reviewed. The seed is the whole private key.
+
+## 3. Production checklist (not done yet)
+
+- [ ] Independent security review of the Geth diff (`patches/`) and of the operational scripts.
+- [ ] Independent review of the post-quantum code: `crypto/pqsig`, `core/types/tx_pq.go`, the signer and pool rules, the precompiles, `tools/internal/pqkeystore`, `tools/internal/walletcore`.
+- [ ] Security review of the browser wallet (`wallet/extension`), including the message flow, storage and approval UI, before it holds real value.
+- [ ] Re-benchmark ML-DSA verification on the production hardware and adjust `PQTxAuthGas` and the precompile gas (POST-QUANTUM.md §5).
+- [ ] Decide the plan for the still-classical parts: validator BLS signatures, P2P handshakes (POST-QUANTUM.md §8 and §11).
+- [ ] Bump the client version (e.g. `ksr0.2.0`) so post-quantum nodes are distinguishable from the earlier ECDSA build.
+- [ ] Fix the genesis `proposer_lookahead` issue (ARCHITECTURE.md §7) or use a genesis tool that initialises it.
+- [ ] Second consensus client (and ideally a second execution client) for client diversity.
+- [ ] Validator keys in a remote signer (e.g. Web3Signer) or HSM, with slashing protection; no keystores on internet-facing hosts.
+- [ ] Separate machines and operators per validator group; firewalls allowing only P2P ports; VPN or private network between operators.
+- [ ] Public RPC behind a reverse proxy with TLS, rate limiting, method allow-listing (`eth_*`, `net_version`, `web3_clientVersion`), and request size and time limits, on non-validator nodes only.
+- [ ] Monitoring and alerting (missed attestations, peer count, finality distance, disk, memory).
+- [ ] Withdrawal addresses controlled by multisig/cold keys instead of hot node accounts.
+- [ ] Load, long-run (days) and chaos testing on multi-machine infrastructure.
+- [ ] Incident runbook: non-finality, client bug, key compromise, emergency fork.
+- [ ] Track upstream Geth/Prysm security releases and rebase promptly (`make-patch.sh` workflow).
+- [ ] License compliance: Geth binaries are GPL-3.0 (library LGPL-3.0) and Prysm is GPL-3.0. Distributing binaries requires providing the corresponding source.

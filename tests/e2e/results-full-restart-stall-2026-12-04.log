@@ -1,0 +1,40 @@
+# Full-network restart after a >2-epoch outage: chain stall evidence (genesis 0xd711e0ea...)
+# All 4 nodes stopped ~12:05 IST (head slot ~550, finalized epoch 15), restarted 12:11 IST (wall-clock slot ~600).
+
+## Prysm startup (node1)
+time="2026-12-04 12:17:45.67" level=info msg="Initialized head block from DB" package="beacon-chain/blockchain" root=0x6993ed5af70485c055f52daf301b0127e835a70aaadf3c201f8f72e4e39f859d slot=512
+time="2026-12-04 12:17:45.67" level=info msg="Due to number of peers required for sync being set at 0, entering regular sync immediately." genesisTime=2026-12-04 10:13:04 +0530 IST package="beacon-chain/sync/initial-sync"
+
+## Geth (node1) first fcU after restart
+WARN [12-04|12:11:28.759] Refusing too deep reorg                  depth=36 head=c3cf5f..c7c695
+WARN [12-04|12:11:28.763] Served engine_forkchoiceUpdatedV3        conn=127.0.0.1:57424 reqid=2 duration=6.716833ms err="Too deep reorg" errdata="{\"err\":\"reorg depth 36 exceeds limit 32\"}"
+
+## After --engine.maxreorgdepth 0 + beacon restart
+INFO [12-04|12:20:53.598] Ignoring beacon update to old head while syncing number=413 hash=c3cf5f..c7c695
+time="2026-12-04 12:20:17.61" level=error msg="Could not build block" error="rpc error: code = Internal desc = Could not get local payload: nil payload with block hash: 0xc3cf5f79b268edf2019b5ccbddaaefa7044c3556bf4a627b55c74e2894c7c695" package="beacon-chain/rpc/prysm/v1alpha1/validator" sinceSlotStartTime=1.610405s slot=636 validator=31
+
+## Status at 12:24:21
+node   el   cl   vc   elPeer elBlock    clPeer   headSlot justified  finalized 
+node1  up   up   up   3      413        3        512      15         9         
+node2  up   up   up   3      413        3        512      15         9         
+node3  up   up   up   3      413        3        512      15         9         
+node4  up   up   up   3      413        3        512      15         9         
+wall-clock slot: 656
+
+## Fork choice (node1): store checkpoints and newest nodes
+store justified {'epoch': '16', 'root': '0x6993ed5af70485c055f52daf301b0127e835a70aaadf3c201f8f72e4e39f859d'}
+store finalized {'epoch': '15', 'root': '0x0ddd8b942d2174d73c681060cfd30d18693d6ee70282c2e66ec355e859695030'}
+slot  root          parent        justified finalized validity weight
+647 0x2669dfa5eb 0x6993ed5af7 15 9 valid 0
+648 0xd10b616213 0x6993ed5af7 15 9 valid 0
+649 0x9e2b2bc74e 0x6993ed5af7 15 9 valid 0
+650 0x126c08be12 0x6993ed5af7 15 9 valid 0
+651 0x5b988bc042 0x6993ed5af7 15 9 valid 0
+652 0x26a59e5a3c 0x6993ed5af7 15 9 valid 0
+653 0xa7fa6b8e4d 0x6993ed5af7 15 9 valid 0
+654 0x25c2a20d81 0x6993ed5af7 15 9 valid 0
+655 0x11ef825409 0x6993ed5af7 15 9 valid 0
+656 0x428af4ee33 0x6993ed5af7 15 9 valid 25600000000
+
+## Pre-outage block 520 is still in the beacon DB (payload since removed from the EL by debug_setHead):
+{"message":"could not reconstruct full execution payload to create signed beacon block: received 0 payload bodies from engine_getPayloadBodiesByRangeV1 with cou

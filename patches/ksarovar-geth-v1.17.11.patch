@@ -1,0 +1,3161 @@
+diff -ruN a/cmd/geth/chaincmd.go b/cmd/geth/chaincmd.go
+--- a/cmd/geth/chaincmd.go	2026-12-05 14:33:18
++++ b/cmd/geth/chaincmd.go	2026-12-04 09:38:30
+@@ -280,6 +280,13 @@
+ 	if err := json.NewDecoder(file).Decode(genesis); err != nil {
+ 		utils.Fatalf("invalid genesis file: %v", err)
+ 	}
++	// Ksarovar fork: a genesis claiming the Ksarovar chain ID must use exactly
++	// the chain rules built into this binary.
++	if params.IsKsarovar(genesis.Config) {
++		if err := core.ValidateKsarovarGenesis(genesis); err != nil {
++			utils.Fatalf("invalid Ksarovar genesis: %v", err)
++		}
++	}
+ 	// Open and initialise both full and light databases
+ 	stack, _ := makeConfigNode(ctx)
+ 	defer stack.Close()
+diff -ruN a/cmd/geth/config.go b/cmd/geth/config.go
+--- a/cmd/geth/config.go	2026-12-05 14:33:18
++++ b/cmd/geth/config.go	2026-12-04 09:38:30
+@@ -135,7 +135,7 @@
+ 	git, _ := version.VCS()
+ 	cfg := node.DefaultConfig
+ 	cfg.Name = clientIdentifier
+-	cfg.Version = version.WithCommit(git.Commit, git.Date)
++	cfg.Version = version.KsarovarWithCommit(git.Commit, git.Date)
+ 	cfg.HTTPModules = append(cfg.HTTPModules, "eth")
+ 	cfg.WSModules = append(cfg.WSModules, "eth")
+ 	cfg.IPCPath = clientIdentifier + ".ipc"
+diff -ruN a/cmd/geth/consolecmd_test.go b/cmd/geth/consolecmd_test.go
+--- a/cmd/geth/consolecmd_test.go	2026-12-05 14:33:18
++++ b/cmd/geth/consolecmd_test.go	2026-12-04 09:47:16
+@@ -59,7 +59,7 @@
+ 	geth.SetTemplateFunc("goos", func() string { return runtime.GOOS })
+ 	geth.SetTemplateFunc("goarch", func() string { return runtime.GOARCH })
+ 	geth.SetTemplateFunc("gover", runtime.Version)
+-	geth.SetTemplateFunc("gethver", func() string { return version.WithCommit("", "") })
++	geth.SetTemplateFunc("gethver", func() string { return version.KsarovarWithCommit("", "") })
+ 	geth.SetTemplateFunc("niltime", func() string {
+ 		return time.Unix(1742212800, 0).Format("Mon Jan 02 2006 15:04:05 GMT-0700 (MST)")
+ 	})
+@@ -69,7 +69,7 @@
+ 	geth.Expect(`
+ Welcome to the Geth JavaScript console!
+ 
+-instance: Geth/v{{gethver}}/{{goos}}-{{goarch}}/{{gover}}
++instance: ksarovar/v{{gethver}}/{{goos}}-{{goarch}}/{{gover}}
+ at block: 0 ({{niltime}})
+  datadir: {{.Datadir}}
+  modules: {{apis}}
+@@ -128,7 +128,7 @@
+ 	attach.SetTemplateFunc("goos", func() string { return runtime.GOOS })
+ 	attach.SetTemplateFunc("goarch", func() string { return runtime.GOARCH })
+ 	attach.SetTemplateFunc("gover", runtime.Version)
+-	attach.SetTemplateFunc("gethver", func() string { return version.WithCommit("", "") })
++	attach.SetTemplateFunc("gethver", func() string { return version.KsarovarWithCommit("", "") })
+ 	attach.SetTemplateFunc("niltime", func() string {
+ 		return time.Unix(1742212800, 0).Format("Mon Jan 02 2006 15:04:05 GMT-0700 (MST)")
+ 	})
+@@ -140,7 +140,7 @@
+ 	attach.Expect(`
+ Welcome to the Geth JavaScript console!
+ 
+-instance: Geth/v{{gethver}}/{{goos}}-{{goarch}}/{{gover}}
++instance: ksarovar/v{{gethver}}/{{goos}}-{{goarch}}/{{gover}}
+ at block: 0 ({{niltime}}){{if ipc}}
+  datadir: {{datadir}}{{end}}
+  modules: {{apis}}
+diff -ruN a/cmd/geth/genesis_test.go b/cmd/geth/genesis_test.go
+--- a/cmd/geth/genesis_test.go	2026-12-05 14:33:18
++++ b/cmd/geth/genesis_test.go	2026-12-04 09:49:30
+@@ -186,9 +186,9 @@
+ 		{ // Reject invalid backend choice
+ 			initArgs:   []string{"--db.engine", "mssql"},
+ 			initExpect: `Fatal: Invalid choice for db.engine 'mssql', allowed 'leveldb' or 'pebble'`,
+-			// Since the init fails, this will return the (default) mainnet genesis
+-			// block nonce
+-			execExpect: `0x0000000000000042`,
++			// Since the init fails, upstream geth would fall back to the mainnet
++			// genesis. Ksarovar fork: the node must refuse to start instead.
++			execExpect: `Fatal: Failed to register the Ethereum service: database contains no genesis block and none was supplied.*\n`,
+ 		},
+ 	} {
+ 		if err := testfunc(t, tt); err != nil {
+diff -ruN a/cmd/geth/main.go b/cmd/geth/main.go
+--- a/cmd/geth/main.go	2026-12-05 14:33:18
++++ b/cmd/geth/main.go	2026-12-04 09:38:39
+@@ -31,6 +31,7 @@
+ 	"github.com/ethereum/go-ethereum/internal/flags"
+ 	"github.com/ethereum/go-ethereum/log"
+ 	"github.com/ethereum/go-ethereum/node"
++	"github.com/ethereum/go-ethereum/params"
+ 	"go.uber.org/automaxprocs/maxprocs"
+ 
+ 	// Force-load the tracer engines to trigger registration
+@@ -42,7 +43,7 @@
+ )
+ 
+ const (
+-	clientIdentifier = "geth" // Client identifier to advertise over the network
++	clientIdentifier = params.KsarovarClientName // Client identifier to advertise over the network (Ksarovar fork)
+ )
+ 
+ var (
+diff -ruN a/cmd/geth/misccmd.go b/cmd/geth/misccmd.go
+--- a/cmd/geth/misccmd.go	2026-12-05 14:33:18
++++ b/cmd/geth/misccmd.go	2026-12-04 09:39:05
+@@ -23,6 +23,7 @@
+ 	"strings"
+ 
+ 	"github.com/ethereum/go-ethereum/internal/version"
++	"github.com/ethereum/go-ethereum/params"
+ 	"github.com/urfave/cli/v2"
+ )
+ 
+@@ -48,7 +49,9 @@
+ 	git, _ := version.VCS()
+ 
+ 	fmt.Println(strings.Title(clientIdentifier))
+-	fmt.Println("Version:", version.WithMeta)
++	fmt.Println("Version:", version.KsarovarWithMeta)
++	fmt.Println("Upstream go-ethereum:", version.WithMeta)
++	fmt.Println("Chain ID:", params.KsarovarChainConfig.ChainID)
+ 	if git.Commit != "" {
+ 		fmt.Println("Git Commit:", git.Commit)
+ 	}
+diff -ruN a/cmd/utils/flags.go b/cmd/utils/flags.go
+--- a/cmd/utils/flags.go	2026-12-05 14:33:18
++++ b/cmd/utils/flags.go	2026-12-04 09:38:30
+@@ -1261,9 +1261,9 @@
+ // 1. --bootnodes flag
+ // 2. Config file
+ // 3. Network preset flags (e.g. --sepolia)
+-// 4. default to mainnet nodes
++// 4. default to Ksarovar nodes (Ksarovar fork: never Ethereum mainnet by default)
+ func setBootstrapNodes(ctx *cli.Context, cfg *p2p.Config) {
+-	urls := params.MainnetBootnodes
++	urls := params.KsarovarBootnodes
+ 	if ctx.IsSet(BootnodesFlag.Name) {
+ 		urls = SplitAndTrim(ctx.String(BootnodesFlag.Name))
+ 	} else {
+@@ -1271,6 +1271,8 @@
+ 			return // Already set by config file, don't apply defaults.
+ 		}
+ 		switch {
++		case ctx.Bool(MainnetFlag.Name):
++			urls = params.MainnetBootnodes
+ 		case ctx.Bool(SepoliaFlag.Name):
+ 			urls = params.SepoliaBootnodes
+ 		case ctx.Bool(HoodiFlag.Name):
+@@ -1298,7 +1300,12 @@
+ // setBootstrapNodesV5 creates a list of bootstrap nodes from the command line
+ // flags, reverting to pre-configured ones if none have been specified.
+ func setBootstrapNodesV5(ctx *cli.Context, cfg *p2p.Config) {
+-	urls := params.V5Bootnodes
++	// Ksarovar fork: upstream's V5Bootnodes join the Ethereum discv5 DHT, so
++	// they are only used when an Ethereum network is selected explicitly.
++	urls := params.KsarovarV5Bootnodes
++	if IsNetworkPreset(ctx) {
++		urls = params.V5Bootnodes
++	}
+ 	switch {
+ 	case ctx.IsSet(BootnodesFlag.Name):
+ 		urls = SplitAndTrim(ctx.String(BootnodesFlag.Name))
+diff -ruN a/core/genesis.go b/core/genesis.go
+--- a/core/genesis.go	2026-12-05 14:33:18
++++ b/core/genesis.go	2026-12-04 09:37:58
+@@ -327,8 +327,13 @@
+ 	ghash := rawdb.ReadCanonicalHash(db, 0)
+ 	if (ghash == common.Hash{}) {
+ 		if genesis == nil {
++			// Ksarovar: never silently fall back to Ethereum mainnet.
++			fallback, err := defaultGenesisFallback()
++			if err != nil {
++				return nil, common.Hash{}, nil, err
++			}
+ 			log.Info("Writing default main-net genesis block")
+-			genesis = DefaultGenesisBlock()
++			genesis = fallback
+ 		} else {
+ 			log.Info("Writing custom genesis block")
+ 		}
+@@ -352,8 +357,13 @@
+ 		// networks must explicitly specify the genesis in the config file, mainnet
+ 		// genesis will be used as default and the initialization will always fail.
+ 		if genesis == nil {
++			// Ksarovar: never silently fall back to Ethereum mainnet.
++			fallback, err := defaultGenesisFallback()
++			if err != nil {
++				return nil, common.Hash{}, nil, err
++			}
+ 			log.Info("Writing default main-net genesis block")
+-			genesis = DefaultGenesisBlock()
++			genesis = fallback
+ 		} else {
+ 			log.Info("Writing custom genesis block")
+ 		}
+diff -ruN a/core/genesis_ksarovar.go b/core/genesis_ksarovar.go
+--- a/core/genesis_ksarovar.go	2026-12-05 14:33:18
++++ b/core/genesis_ksarovar.go	2026-12-04 09:41:49
+@@ -0,0 +1,120 @@
++// Copyright 2026 The Ksarovar Authors
++// This file is part of the Ksarovar fork of the go-ethereum library.
++//
++// The go-ethereum library is free software: you can redistribute it and/or modify
++// it under the terms of the GNU Lesser General Public License as published by
++// the Free Software Foundation, either version 3 of the License, or
++// (at your option) any later version.
++
++package core
++
++import (
++	"bytes"
++	"crypto/sha256"
++	"errors"
++	"fmt"
++	"math/big"
++
++	"github.com/ethereum/go-ethereum/common"
++	"github.com/ethereum/go-ethereum/common/hexutil"
++	"github.com/ethereum/go-ethereum/core/types"
++	"github.com/ethereum/go-ethereum/params"
++)
++
++// RequireExplicitGenesis controls what happens when a node starts on an empty
++// database without a genesis specification. Upstream go-ethereum silently
++// writes the Ethereum mainnet genesis block in that case; Ksarovar refuses, so
++// a misconfigured node can never end up on Ethereum mainnet. Explicit network
++// flags (e.g. --mainnet) still supply their own genesis and are unaffected.
++var RequireExplicitGenesis = true
++
++// ErrKsarovarNoGenesis is returned when the database is empty, no genesis was given
++// and RequireExplicitGenesis is set.
++var ErrKsarovarNoGenesis = errors.New("database contains no genesis block and none was supplied: initialise the node first with `ksarovar init <genesis.json>` (Ksarovar never falls back to the Ethereum mainnet genesis)")
++
++// defaultGenesisFallback returns the genesis used when none is supplied.
++func defaultGenesisFallback() (*Genesis, error) {
++	if RequireExplicitGenesis {
++		return nil, ErrKsarovarNoGenesis
++	}
++	return DefaultGenesisBlock(), nil
++}
++
++// KsarovarDepositContractCode is the runtime bytecode of the beacon-chain
++// deposit contract (consensus-specs solidity_deposit_contract, solc 0.6.11).
++// It is byte-identical to the code deployed on Ethereum mainnet at
++// 0x00000000219ab540356cBB839Cbe05303d7705Fa (verified with eth_getCode against
++// two independent public endpoints when this file was generated).
++var KsarovarDepositContractCode = hexutil.MustDecode("0x60806040526004361061003f5760003560e01c806301ffc9a71461004457806322895118146100a4578063621fd130146101ba578063c5f2892f14610244575b600080fd5b34801561005057600080fd5b506100906004803603602081101561006757600080fd5b50357fffffffff000000000000000000000000000000000000000000000000000000001661026b565b604080519115158252519081900360200190f35b6101b8600480360360808110156100ba57600080fd5b8101906020810181356401000000008111156100d557600080fd5b8201836020820111156100e757600080fd5b8035906020019184600183028401116401000000008311171561010957600080fd5b91939092909160208101903564010000000081111561012757600080fd5b82018360208201111561013957600080fd5b8035906020019184600183028401116401000000008311171561015b57600080fd5b91939092909160208101903564010000000081111561017957600080fd5b82018360208201111561018b57600080fd5b803590602001918460018302840111640100000000831117156101ad57600080fd5b919350915035610304565b005b3480156101c657600080fd5b506101cf6110b5565b6040805160208082528351818301528351919283929083019185019080838360005b838110156102095781810151838201526020016101f1565b50505050905090810190601f1680156102365780820380516001836020036101000a031916815260200191505b509250505060405180910390f35b34801561025057600080fd5b506102596110c7565b60408051918252519081900360200190f35b60007fffffffff0000000000000000000000000000000000000000000000000000000082167f01ffc9a70000000000000000000000000000000000000000000000000000000014806102fe57507fffffffff0000000000000000000000000000000000000000000000000000000082167f8564090700000000000000000000000000000000000000000000000000000000145b92915050565b6030861461035d576040517f08c379a00000000000000000000000000000000000000000000000000000000081526004018080602001828103825260268152602001806118056026913960400191505060405180910390fd5b602084146103b6576040517f08c379a000000000000000000000000000000000000000000000000000000000815260040180806020018281038252603681526020018061179c6036913960400191505060405180910390fd5b6060821461040f576040517f08c379a00000000000000000000000000000000000000000000000000000000081526004018080602001828103825260298152602001806118786029913960400191505060405180910390fd5b670de0b6b3a7640000341015610470576040517f08c379a00000000000000000000000000000000000000000000000000000000081526004018080602001828103825260268152602001806118526026913960400191505060405180910390fd5b633b9aca003406156104cd576040517f08c379a00000000000000000000000000000000000000000000000000000000081526004018080602001828103825260338152602001806117d26033913960400191505060405180910390fd5b633b9aca00340467ffffffffffffffff811115610535576040517f08c379a000000000000000000000000000000000000000000000000000000000815260040180806020018281038252602781526020018061182b6027913960400191505060405180910390fd5b6060610540826114ba565b90507f649bbc62d0e31342afea4e5cd82d4049e7e1ee912fc0889aa790803be39038c589898989858a8a6105756020546114ba565b6040805160a0808252810189905290819060208201908201606083016080840160c085018e8e80828437600083820152601f017fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe01690910187810386528c815260200190508c8c808284376000838201819052601f9091017fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe01690920188810386528c5181528c51602091820193918e019250908190849084905b83811015610648578181015183820152602001610630565b50505050905090810190601f1680156106755780820380516001836020036101000a031916815260200191505b5086810383528881526020018989808284376000838201819052601f9091017fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe0169092018881038452895181528951602091820193918b019250908190849084905b838110156106ef5781810151838201526020016106d7565b50505050905090810190601f16801561071c5780820380516001836020036101000a031916815260200191505b509d505050505050505050505050505060405180910390a1600060028a8a600060801b604051602001808484808284377fffffffffffffffffffffffffffffffff0000000000000000000000000000000090941691909301908152604080517ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff0818403018152601090920190819052815191955093508392506020850191508083835b602083106107fc57805182527fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe090920191602091820191016107bf565b51815160209384036101000a7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff01801990921691161790526040519190930194509192505080830381855afa158015610859573d6000803e3d6000fd5b5050506040513d602081101561086e57600080fd5b5051905060006002806108846040848a8c6116fe565b6040516020018083838082843780830192505050925050506040516020818303038152906040526040518082805190602001908083835b602083106108f857805182527fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe090920191602091820191016108bb565b51815160209384036101000a7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff01801990921691161790526040519190930194509192505080830381855afa158015610955573d6000803e3d6000fd5b5050506040513d602081101561096a57600080fd5b5051600261097b896040818d6116fe565b60405160009060200180848480828437919091019283525050604080518083038152602092830191829052805190945090925082918401908083835b602083106109f457805182527fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe090920191602091820191016109b7565b51815160209384036101000a7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff01801990921691161790526040519190930194509192505080830381855afa158015610a51573d6000803e3d6000fd5b5050506040513d6020811015610a6657600080fd5b5051604080516020818101949094528082019290925280518083038201815260609092019081905281519192909182918401908083835b60208310610ada57805182527fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe09092019160209182019101610a9d565b51815160209384036101000a7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff01801990921691161790526040519190930194509192505080830381855afa158015610b37573d6000803e3d6000fd5b5050506040513d6020811015610b4c57600080fd5b50516040805160208101858152929350600092600292839287928f928f92018383808284378083019250505093505050506040516020818303038152906040526040518082805190602001908083835b60208310610bd957805182527fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe09092019160209182019101610b9c565b51815160209384036101000a7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff01801990921691161790526040519190930194509192505080830381855afa158015610c36573d6000803e3d6000fd5b5050506040513d6020811015610c4b57600080fd5b50516040518651600291889160009188916020918201918291908601908083835b60208310610ca957805182527fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe09092019160209182019101610c6c565b6001836020036101000a0380198251168184511680821785525050505050509050018367ffffffffffffffff191667ffffffffffffffff1916815260180182815260200193505050506040516020818303038152906040526040518082805190602001908083835b60208310610d4e57805182527fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe09092019160209182019101610d11565b51815160209384036101000a7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff01801990921691161790526040519190930194509192505080830381855afa158015610dab573d6000803e3d6000fd5b5050506040513d6020811015610dc057600080fd5b5051604080516020818101949094528082019290925280518083038201815260609092019081905281519192909182918401908083835b60208310610e3457805182527fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe09092019160209182019101610df7565b51815160209384036101000a7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff01801990921691161790526040519190930194509192505080830381855afa158015610e91573d6000803e3d6000fd5b5050506040513d6020811015610ea657600080fd5b50519050858114610f02576040517f08c379a00000000000000000000000000000000000000000000000000000000081526004018080602001828103825260548152602001806117486054913960600191505060405180910390fd5b60205463ffffffff11610f60576040517f08c379a00000000000000000000000000000000000000000000000000000000081526004018080602001828103825260218152602001806117276021913960400191505060405180910390fd5b602080546001019081905560005b60208110156110a9578160011660011415610fa0578260008260208110610f9157fe5b0155506110ac95505050505050565b600260008260208110610faf57fe5b01548460405160200180838152602001828152602001925050506040516020818303038152906040526040518082805190602001908083835b6020831061102557805182527fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe09092019160209182019101610fe8565b51815160209384036101000a7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff01801990921691161790526040519190930194509192505080830381855afa158015611082573d6000803e3d6000fd5b5050506040513d602081101561109757600080fd5b50519250600282049150600101610f6e565b50fe5b50505050505050565b60606110c26020546114ba565b905090565b6020546000908190815b60208110156112f05781600116600114156111e6576002600082602081106110f557fe5b01548460405160200180838152602001828152602001925050506040516020818303038152906040526040518082805190602001908083835b6020831061116b57805182527fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe0909201916020918201910161112e565b51815160209384036101000a7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff01801990921691161790526040519190930194509192505080830381855afa1580156111c8573d6000803e3d6000fd5b5050506040513d60208110156111dd57600080fd5b505192506112e2565b600283602183602081106111f657fe5b015460405160200180838152602001828152602001925050506040516020818303038152906040526040518082805190602001908083835b6020831061126b57805182527fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe0909201916020918201910161122e565b51815160209384036101000a7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff01801990921691161790526040519190930194509192505080830381855afa1580156112c8573d6000803e3d6000fd5b5050506040513d60208110156112dd57600080fd5b505192505b6002820491506001016110d1565b506002826112ff6020546114ba565b600060401b6040516020018084815260200183805190602001908083835b6020831061135a57805182527fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe0909201916020918201910161131d565b51815160209384036101000a7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff01801990921691161790527fffffffffffffffffffffffffffffffffffffffffffffffff000000000000000095909516920191825250604080518083037ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff8018152601890920190819052815191955093508392850191508083835b6020831061143f57805182527fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe09092019160209182019101611402565b51815160209384036101000a7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff01801990921691161790526040519190930194509192505080830381855afa15801561149c573d6000803e3d6000fd5b5050506040513d60208110156114b157600080fd5b50519250505090565b60408051600880825281830190925260609160208201818036833701905050905060c082901b8060071a60f81b826000815181106114f457fe5b60200101907effffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff1916908160001a9053508060061a60f81b8260018151811061153757fe5b60200101907effffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff1916908160001a9053508060051a60f81b8260028151811061157a57fe5b60200101907effffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff1916908160001a9053508060041a60f81b826003815181106115bd57fe5b60200101907effffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff1916908160001a9053508060031a60f81b8260048151811061160057fe5b60200101907effffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff1916908160001a9053508060021a60f81b8260058151811061164357fe5b60200101907effffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff1916908160001a9053508060011a60f81b8260068151811061168657fe5b60200101907effffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff1916908160001a9053508060001a60f81b826007815181106116c957fe5b60200101907effffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff1916908160001a90535050919050565b6000808585111561170d578182fd5b83861115611719578182fd5b505082019391909203915056fe4465706f736974436f6e74726163743a206d65726b6c6520747265652066756c6c4465706f736974436f6e74726163743a207265636f6e7374727563746564204465706f7369744461746120646f6573206e6f74206d6174636820737570706c696564206465706f7369745f646174615f726f6f744465706f736974436f6e74726163743a20696e76616c6964207769746864726177616c5f63726564656e7469616c73206c656e6774684465706f736974436f6e74726163743a206465706f7369742076616c7565206e6f74206d756c7469706c65206f6620677765694465706f736974436f6e74726163743a20696e76616c6964207075626b6579206c656e6774684465706f736974436f6e74726163743a206465706f7369742076616c756520746f6f20686967684465706f736974436f6e74726163743a206465706f7369742076616c756520746f6f206c6f774465706f736974436f6e74726163743a20696e76616c6964207369676e6174757265206c656e677468a2646970667358221220dceca8706b29e917dacf25fceef95acac8d90d765ac926663ce4096195952b6164736f6c634300060b0033")
++
++// depositTreeDepth is DEPOSIT_CONTRACT_TREE_DEPTH of the deposit contract.
++const depositTreeDepth = 32
++
++// KsarovarDepositContractStorage returns the storage of a freshly deployed
++// deposit contract: the constructor fills zero_hashes[i+1] = sha256(z[i] ++ z[i])
++// for i in [0, 31). Storage layout: branch[32] at slots 0..31, deposit_count at
++// slot 32, zero_hashes[32] at slots 33..64. zero_hashes[0] is zero and omitted.
++func KsarovarDepositContractStorage() map[common.Hash]common.Hash {
++	storage := make(map[common.Hash]common.Hash, depositTreeDepth-1)
++	var z [32]byte
++	for i := 0; i < depositTreeDepth-1; i++ {
++		z = sha256.Sum256(append(z[:], z[:]...))
++		// zero_hashes[i+1] lives at slot depositTreeDepth+1+(i+1).
++		storage[common.BigToHash(new(big.Int).SetUint64(uint64(depositTreeDepth+2+i)))] = common.Hash(z)
++	}
++	return storage
++}
++
++// KsarovarDepositContractAlloc returns the genesis account of the deposit
++// contract holding `balance` wei. On Ksarovar, as on Ethereum, the balance of
++// the deposit contract mirrors all stake ever deposited (it is locked forever);
++// for genesis validators it equals the sum of their genesis deposits.
++func KsarovarDepositContractAlloc(balance *big.Int) types.Account {
++	return types.Account{
++		Code:    common.CopyBytes(KsarovarDepositContractCode),
++		Storage: KsarovarDepositContractStorage(),
++		Balance: new(big.Int).Set(balance),
++		Nonce:   1,
++	}
++}
++
++// ValidateKsarovarGenesis checks a genesis specification that claims the
++// Ksarovar chain ID: its chain rules must match the ones built into this
++// binary, it must be a proof-of-stake genesis, and it must contain the system
++// contracts required by the active forks plus the deposit contract.
++func ValidateKsarovarGenesis(g *Genesis) error {
++	if g == nil || g.Config == nil {
++		return errors.New("ksarovar: genesis has no chain config")
++	}
++	if err := params.ValidateKsarovarChainConfig(g.Config); err != nil {
++		return err
++	}
++	if g.Difficulty != nil && g.Difficulty.Sign() != 0 {
++		return errors.New("ksarovar: genesis difficulty must be 0 (proof-of-stake from genesis)")
++	}
++	if g.BaseFee == nil || g.BaseFee.Sign() <= 0 {
++		return errors.New("ksarovar: genesis baseFeePerGas must be set and positive")
++	}
++	for addr, want := range SystemContractAllocs() {
++		got, ok := g.Alloc[addr]
++		if !ok {
++			return fmt.Errorf("ksarovar: system contract %v missing from genesis alloc", addr)
++		}
++		if !bytes.Equal(got.Code, want.Code) {
++			return fmt.Errorf("ksarovar: system contract %v has unexpected code", addr)
++		}
++	}
++	dep, ok := g.Alloc[g.Config.DepositContractAddress]
++	if !ok {
++		return fmt.Errorf("ksarovar: deposit contract %v missing from genesis alloc", g.Config.DepositContractAddress)
++	}
++	if !bytes.Equal(dep.Code, KsarovarDepositContractCode) {
++		return fmt.Errorf("ksarovar: deposit contract %v has unexpected code", g.Config.DepositContractAddress)
++	}
++	for k, v := range KsarovarDepositContractStorage() {
++		if dep.Storage[k] != v {
++			return fmt.Errorf("ksarovar: deposit contract storage slot %v is %v, want %v", k, dep.Storage[k], v)
++		}
++	}
++	return nil
++}
+diff -ruN a/core/genesis_ksarovar_test.go b/core/genesis_ksarovar_test.go
+--- a/core/genesis_ksarovar_test.go	2026-12-05 14:33:18
++++ b/core/genesis_ksarovar_test.go	2026-12-04 09:44:19
+@@ -0,0 +1,134 @@
++// Copyright 2026 The Ksarovar Authors
++// This file is part of the Ksarovar fork of the go-ethereum library.
++
++package core
++
++import (
++	"errors"
++	"math/big"
++	"strings"
++	"testing"
++
++	"github.com/ethereum/go-ethereum/common"
++	"github.com/ethereum/go-ethereum/core/rawdb"
++	"github.com/ethereum/go-ethereum/core/types"
++	"github.com/ethereum/go-ethereum/crypto"
++	"github.com/ethereum/go-ethereum/params"
++	"github.com/ethereum/go-ethereum/triedb"
++)
++
++func validKsarovarGenesis() *Genesis {
++	alloc := SystemContractAllocs()
++	alloc[params.KsarovarChainConfig.DepositContractAddress] = KsarovarDepositContractAlloc(big.NewInt(0))
++	alloc[common.HexToAddress("0x1000000000000000000000000000000000000001")] = types.Account{Balance: big.NewInt(1)}
++	return &Genesis{
++		Config:     params.KsarovarChainConfig,
++		Timestamp:  1_800_000_000,
++		GasLimit:   60_000_000,
++		Difficulty: big.NewInt(0),
++		BaseFee:    big.NewInt(params.InitialBaseFee),
++		Alloc:      alloc,
++	}
++}
++
++// The empty-tree storage must equal what the deposit contract constructor writes
++// (values cross-checked with the mainnet deposit contract / consensus specs).
++func TestKsarovarDepositContractStorage(t *testing.T) {
++	s := KsarovarDepositContractStorage()
++	if len(s) != 31 {
++		t.Fatalf("got %d storage slots, want 31", len(s))
++	}
++	known := map[common.Hash]common.Hash{
++		common.HexToHash("0x22"): common.HexToHash("0xf5a5fd42d16a20302798ef6ed309979b43003d2320d9f0e8ea9831a92759fb4b"),
++		common.HexToHash("0x23"): common.HexToHash("0xdb56114e00fdd4c1f85c892bf35ac9a89289aaecb1ebd0a96cde606a748b5d71"),
++		common.HexToHash("0x40"): common.HexToHash("0x985e929f70af28d0bdd1a90a808f977f597c7c778c489e98d3bd8910d31ac0f7"),
++	}
++	for k, v := range known {
++		if s[k] != v {
++			t.Errorf("slot %v = %v, want %v", k, s[k], v)
++		}
++	}
++	if _, ok := s[common.HexToHash("0x21")]; ok {
++		t.Error("zero_hashes[0] must not be stored")
++	}
++}
++
++func TestKsarovarDepositContractCode(t *testing.T) {
++	// keccak256 of the runtime code deployed at 0x00000000219ab540356cBB839Cbe05303d7705Fa on Ethereum mainnet.
++	want := common.HexToHash("0x6c029a231254fadb724d63be769f75eedd66362df034a3e663252b49d062a666")
++	if got := crypto.Keccak256Hash(KsarovarDepositContractCode); got != want {
++		t.Fatalf("deposit contract code hash %v, want %v", got, want)
++	}
++}
++
++func TestValidateKsarovarGenesis(t *testing.T) {
++	if err := ValidateKsarovarGenesis(validKsarovarGenesis()); err != nil {
++		t.Fatalf("valid genesis rejected: %v", err)
++	}
++	cases := []struct {
++		name   string
++		mutate func(g *Genesis)
++		errSub string
++	}{
++		{"difficulty", func(g *Genesis) { g.Difficulty = big.NewInt(1) }, "difficulty"},
++		{"basefee", func(g *Genesis) { g.BaseFee = nil }, "baseFeePerGas"},
++		{"beacon roots", func(g *Genesis) { delete(g.Alloc, params.BeaconRootsAddress) }, "system contract"},
++		{"history", func(g *Genesis) {
++			a := g.Alloc[params.HistoryStorageAddress]
++			a.Code = []byte{0x00}
++			g.Alloc[params.HistoryStorageAddress] = a
++		}, "unexpected code"},
++		{"deposit missing", func(g *Genesis) { delete(g.Alloc, params.KsarovarChainConfig.DepositContractAddress) }, "deposit contract"},
++		{"deposit storage", func(g *Genesis) {
++			a := g.Alloc[params.KsarovarChainConfig.DepositContractAddress]
++			a.Storage = map[common.Hash]common.Hash{}
++			g.Alloc[params.KsarovarChainConfig.DepositContractAddress] = a
++		}, "storage slot"},
++		{"chain rules", func(g *Genesis) {
++			c := *params.KsarovarChainConfig
++			c.Clique = &params.CliqueConfig{Period: 1}
++			g.Config = &c
++		}, "clique"},
++	}
++	for _, tc := range cases {
++		g := validKsarovarGenesis()
++		tc.mutate(g)
++		err := ValidateKsarovarGenesis(g)
++		if err == nil || !strings.Contains(err.Error(), tc.errSub) {
++			t.Errorf("%s: got %v, want error containing %q", tc.name, err, tc.errSub)
++		}
++	}
++}
++
++// A valid Ksarovar genesis must commit cleanly and produce a PoS genesis block.
++func TestKsarovarGenesisCommit(t *testing.T) {
++	db := rawdb.NewMemoryDatabase()
++	tdb := triedb.NewDatabase(db, triedb.HashDefaults)
++	cfg, hash, _, err := SetupGenesisBlock(db, tdb, validKsarovarGenesis())
++	if err != nil {
++		t.Fatalf("setup: %v", err)
++	}
++	if !params.IsKsarovar(cfg) {
++		t.Fatal("stored config is not Ksarovar")
++	}
++	block := rawdb.ReadBlock(db, hash, 0)
++	if block == nil || block.Difficulty().Sign() != 0 || block.BaseFee() == nil {
++		t.Fatal("genesis block must be a post-merge block with a base fee")
++	}
++	if block.Header().RequestsHash == nil || block.Header().ParentBeaconRoot == nil || block.Header().WithdrawalsHash == nil {
++		t.Fatal("genesis header must carry Shanghai/Cancun/Prague fields")
++	}
++}
++
++// With an empty database and no genesis, Ksarovar refuses to fall back to mainnet.
++func TestKsarovarNoMainnetFallback(t *testing.T) {
++	db := rawdb.NewMemoryDatabase()
++	tdb := triedb.NewDatabase(db, triedb.HashDefaults)
++	_, _, _, err := SetupGenesisBlock(db, tdb, nil)
++	if !errors.Is(err, ErrKsarovarNoGenesis) {
++		t.Fatalf("got %v, want ErrKsarovarNoGenesis", err)
++	}
++	if rawdb.ReadCanonicalHash(db, 0) != (common.Hash{}) {
++		t.Fatal("nothing must be written to the database")
++	}
++}
+diff -ruN a/core/genesis_test.go b/core/genesis_test.go
+--- a/core/genesis_test.go	2026-12-05 14:33:18
++++ b/core/genesis_test.go	2026-12-04 09:45:01
+@@ -39,6 +39,11 @@
+ }
+ 
+ func testSetupGenesis(t *testing.T, scheme string) {
++	// Ksarovar fork: these upstream cases exercise the upstream mainnet fallback.
++	// Ksarovar's default (no fallback) is covered by TestKsarovarNoMainnetFallback.
++	RequireExplicitGenesis = false
++	defer func() { RequireExplicitGenesis = true }()
++
+ 	var (
+ 		customghash = common.HexToHash("0x89c99d90b79719238d2645c7642f2c9295246e80775b38cfd162b696817fbd50")
+ 		customg     = Genesis{
+diff -ruN a/core/pq_ksarovar_test.go b/core/pq_ksarovar_test.go
+--- a/core/pq_ksarovar_test.go	1970-01-01 05:30:00
++++ b/core/pq_ksarovar_test.go	2026-12-05 14:16:10
+@@ -0,0 +1,280 @@
++// Copyright 2026 The Ksarovar Authors
++// This file is part of the Ksarovar fork of the go-ethereum library.
++
++package core
++
++import (
++	"crypto/mldsa"
++	"errors"
++	"math/big"
++	"slices"
++	"strings"
++	"testing"
++
++	"github.com/ethereum/go-ethereum/common"
++	"github.com/ethereum/go-ethereum/consensus/beacon"
++	"github.com/ethereum/go-ethereum/consensus/ethash"
++	"github.com/ethereum/go-ethereum/core/rawdb"
++	"github.com/ethereum/go-ethereum/core/types"
++	"github.com/ethereum/go-ethereum/crypto"
++	"github.com/ethereum/go-ethereum/crypto/pqsig"
++	"github.com/ethereum/go-ethereum/params"
++	"github.com/holiman/uint256"
++)
++
++// pqConfig returns a merged (proof-of-stake) chain config with every fork
++// through Osaka and the Ksarovar post-quantum fork at the given time.
++func pqConfig(pqTime *uint64) *params.ChainConfig {
++	c := *params.MergedTestChainConfig
++	c.ChainID = big.NewInt(8897)
++	c.PostQuantumTime = pqTime
++	return &c
++}
++
++// verifierCode forwards its calldata to VERIFY_MLDSA44 (0x12) and stores the
++// returned word in slot 0:
++//
++//	CALLDATACOPY(0, 0, CALLDATASIZE)
++//	STATICCALL(GAS, 0x12, 0, CALLDATASIZE, 0, 32); POP
++//	SSTORE(0, MLOAD(0)); STOP
++var verifierCode = common.FromHex("365f5f3760205f365f60125afa505f515f5500")
++
++var verifierAddr = common.HexToAddress("0x000000000000000000000000000000000000c0de")
++
++func pqGenesis(config *params.ChainConfig, funded ...common.Address) *Genesis {
++	alloc := types.GenesisAlloc{
++		params.BeaconRootsAddress:        {Nonce: 1, Code: params.BeaconRootsCode, Balance: common.Big0},
++		params.HistoryStorageAddress:     {Nonce: 1, Code: params.HistoryStorageCode, Balance: common.Big0},
++		params.WithdrawalQueueAddress:    {Nonce: 1, Code: params.WithdrawalQueueCode, Balance: common.Big0},
++		params.ConsolidationQueueAddress: {Nonce: 1, Code: params.ConsolidationQueueCode, Balance: common.Big0},
++		verifierAddr:                     {Code: verifierCode, Balance: common.Big0},
++	}
++	for _, a := range funded {
++		alloc[a] = types.Account{Balance: new(big.Int).Mul(big.NewInt(1000), big.NewInt(params.Ether))}
++	}
++	return &Genesis{Config: config, BaseFee: big.NewInt(params.InitialBaseFee), Alloc: alloc}
++}
++
++func newPQChain(t *testing.T, gspec *Genesis) *BlockChain {
++	t.Helper()
++	chain, err := NewBlockChain(rawdb.NewMemoryDatabase(), gspec, beacon.New(ethash.NewFaker()), DefaultConfig().WithStateScheme(rawdb.HashScheme))
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(chain.Stop)
++	return chain
++}
++
++func TestPQIntrinsicGas(t *testing.T) {
++	to := common.Address{1}
++	pq := params.Rules{IsHomestead: true, IsIstanbul: true, IsBerlin: true, IsLondon: true, IsMerge: true, IsShanghai: true, IsPrague: true, IsOsaka: true, IsPostQuantum: true}
++	classic := pq
++	classic.IsPostQuantum = false
++
++	if params.PQTxAuthGas != 71712 { // 12,000 + 16 * (1,312 + 2,420)
++		t.Fatalf("PQTxAuthGas = %d", params.PQTxAuthGas)
++	}
++	for _, data := range [][]byte{nil, {1, 2, 3}, make([]byte, 1000), slices.Repeat([]byte{0xff}, 5000)} {
++		a, err := IntrinsicGas(data, nil, nil, common.Address{}, &to, new(uint256.Int), pq)
++		if err != nil {
++			t.Fatal(err)
++		}
++		b, _ := IntrinsicGas(data, nil, nil, common.Address{}, &to, new(uint256.Int), classic)
++		if a != b+params.PQTxAuthGas {
++			t.Errorf("intrinsic gas: pq %d, classic %d", a, b)
++		}
++		fa, _ := FloorDataGas(pq, common.Address{}, &to, new(uint256.Int), data, nil)
++		fb, _ := FloorDataGas(classic, common.Address{}, &to, new(uint256.Int), data, nil)
++		if fa != fb+params.PQTxAuthGas {
++			t.Errorf("floor gas: pq %d, classic %d", fa, fb)
++		}
++	}
++	if g, _ := IntrinsicGas(nil, nil, nil, common.Address{}, &to, new(uint256.Int), pq); g != 92712 {
++		t.Fatalf("plain transfer intrinsic gas %d, want 92712", g)
++	}
++	// A transaction with the classic 21,000 gas limit is rejected.
++	if _, _, err := CheckIntrinsicGas(nil, nil, nil, common.Address{}, &to, new(uint256.Int), 21000, pq, false); !errors.Is(err, ErrIntrinsicGas) {
++		t.Fatalf("21000 gas limit: got %v", err)
++	}
++}
++
++// TestPQChain builds and imports blocks with post-quantum transfers, a
++// contract creation and a contract that verifies an ML-DSA signature on chain.
++func TestPQChain(t *testing.T) {
++	key, err := pqsig.GenerateKey()
++	if err != nil {
++		t.Fatal(err)
++	}
++	config := pqConfig(u64(0))
++	gspec := pqGenesis(config, key.Address())
++	signer := types.LatestSigner(config)
++	recipient := common.HexToAddress("0x00000000000000000000000000000000deadbeef")
++
++	// A message signed by some other ML-DSA-44 key, verified by the contract.
++	vk, _ := mldsa.GenerateKey(mldsa.MLDSA44())
++	msg := []byte("ksarovar on-chain verification")
++	vsig, _ := vk.Sign(nil, msg, nil)
++	verifyInput := slices.Concat(vk.PublicKey().Bytes(), vsig, msg)
++
++	initCode := common.FromHex("6001600a5f3960015ff300") // deploys runtime code 0x00
++	fee := big.NewInt(params.InitialBaseFee * 2)
++
++	_, blocks, receipts := GenerateChainWithGenesis(gspec, beacon.New(ethash.NewFaker()), 2, func(i int, b *BlockGen) {
++		sign := func(nonce uint64, to *common.Address, value int64, data []byte, gas uint64) *types.Transaction {
++			tx, err := types.SignNewPQTx(key, signer, &types.PQTx{
++				ChainID: config.ChainID, Nonce: nonce, GasTipCap: big.NewInt(1), GasFeeCap: fee,
++				Gas: gas, To: to, Value: big.NewInt(value), Data: data,
++			})
++			if err != nil {
++				t.Fatal(err)
++			}
++			return tx
++		}
++		switch i {
++		case 0:
++			b.AddTx(sign(0, &recipient, 1000, nil, 92712)) // exactly the intrinsic gas
++			b.AddTx(sign(1, nil, 0, initCode, 300_000))
++		case 1:
++			b.AddTx(sign(2, &verifierAddr, 0, verifyInput, 500_000))
++		}
++	})
++
++	chain := newPQChain(t, gspec)
++	if n, err := chain.InsertChain(blocks); err != nil {
++		t.Fatalf("block %d rejected: %v", n, err)
++	}
++	if chain.CurrentBlock().Number.Uint64() != 2 {
++		t.Fatal("chain did not advance")
++	}
++	for i, rs := range receipts {
++		for j, r := range rs {
++			if r.Status != types.ReceiptStatusSuccessful {
++				t.Fatalf("block %d tx %d failed", i+1, j)
++			}
++			if r.Type != types.PQTxType {
++				t.Fatalf("receipt type %d", r.Type)
++			}
++		}
++	}
++	if g := receipts[0][0].GasUsed; g != 92712 {
++		t.Errorf("transfer gas used %d, want 92712", g)
++	}
++	state, _ := chain.State()
++	if bal := state.GetBalance(recipient); bal.Uint64() != 1000 {
++		t.Errorf("recipient balance %v", bal)
++	}
++	if state.GetNonce(key.Address()) != 3 {
++		t.Errorf("sender nonce %d", state.GetNonce(key.Address()))
++	}
++	created := crypto.CreateAddress(key.Address(), 1)
++	if code := state.GetCode(created); len(code) != 1 || code[0] != 0 {
++		t.Errorf("created contract code %x", code)
++	}
++	if v := state.GetState(verifierAddr, common.Hash{}); v != common.BigToHash(big.NewInt(1)) {
++		t.Errorf("on-chain ML-DSA verification result %x, want 1", v)
++	}
++	// The block body round-trips through the database with PQ transactions.
++	stored := chain.GetBlockByNumber(1)
++	if stored == nil || len(stored.Transactions()) != 2 || stored.Transactions()[0].Hash() != blocks[0].Transactions()[0].Hash() {
++		t.Fatal("stored block differs")
++	}
++	if from, err := types.Sender(types.MakeSigner(config, stored.Number(), stored.Time()), stored.Transactions()[0]); err != nil || from != key.Address() {
++		t.Fatalf("sender of stored tx: %x %v", from, err)
++	}
++}
++
++// TestPQChainRejectsSecp256k1Block checks the consensus rule: a block that
++// contains a secp256k1-signed transaction is invalid after the fork.
++func TestPQChainRejectsSecp256k1Block(t *testing.T) {
++	ecKey, _ := crypto.GenerateKey()
++	ecAddr := crypto.PubkeyToAddress(ecKey.PublicKey)
++	to := common.Address{0xaa}
++
++	classic := pqGenesis(pqConfig(nil), ecAddr)
++	_, blocks, _ := GenerateChainWithGenesis(classic, beacon.New(ethash.NewFaker()), 1, func(i int, b *BlockGen) {
++		b.AddTx(types.MustSignNewTx(ecKey, types.LatestSigner(classic.Config), &types.DynamicFeeTx{
++			ChainID: classic.Config.ChainID, Nonce: 0, GasTipCap: big.NewInt(1), GasFeeCap: big.NewInt(params.InitialBaseFee * 2),
++			Gas: 21000, To: &to, Value: big.NewInt(1),
++		}))
++	})
++	// Same genesis block (the config is not part of it), but post-quantum rules.
++	pq := pqGenesis(pqConfig(u64(0)), ecAddr)
++	if pq.ToBlock().Hash() != classic.ToBlock().Hash() {
++		t.Fatal("test setup: genesis differs")
++	}
++	chain := newPQChain(t, pq)
++	_, err := chain.InsertChain(blocks)
++	if err == nil {
++		t.Fatal("block with a secp256k1 transaction accepted after the post-quantum fork")
++	}
++	if !strings.Contains(err.Error(), types.ErrTxTypeNotSupported.Error()) {
++		t.Fatalf("unexpected error: %v", err)
++	}
++	if chain.CurrentBlock().Number.Uint64() != 0 {
++		t.Fatal("chain advanced")
++	}
++}
++
++// TestPQChainRejectsPQTxBeforeFork checks the opposite: without the fork a
++// post-quantum transaction makes the block invalid.
++func TestPQChainRejectsPQTxBeforeFork(t *testing.T) {
++	key, _ := pqsig.GenerateKey()
++	to := common.Address{0xaa}
++	pq := pqGenesis(pqConfig(u64(0)), key.Address())
++	_, blocks, _ := GenerateChainWithGenesis(pq, beacon.New(ethash.NewFaker()), 1, func(i int, b *BlockGen) {
++		tx, _ := types.SignNewPQTx(key, types.LatestSigner(pq.Config), &types.PQTx{
++			ChainID: pq.Config.ChainID, GasTipCap: big.NewInt(1), GasFeeCap: big.NewInt(params.InitialBaseFee * 2),
++			Gas: 100_000, To: &to, Value: big.NewInt(1),
++		})
++		b.AddTx(tx)
++	})
++	chain := newPQChain(t, pqGenesis(pqConfig(nil), key.Address()))
++	_, err := chain.InsertChain(blocks)
++	if err == nil {
++		t.Fatal("post-quantum transaction accepted on a chain without the fork")
++	}
++	if !strings.Contains(err.Error(), types.ErrTxTypeNotSupported.Error()) {
++		t.Fatalf("unexpected error: %v", err)
++	}
++}
++
++// TestPQForkTransition activates the fork at block 2 (time 20): block 1 still
++// takes secp256k1 transactions, block 2 only post-quantum ones.
++func TestPQForkTransition(t *testing.T) {
++	ecKey, _ := crypto.GenerateKey()
++	ecAddr := crypto.PubkeyToAddress(ecKey.PublicKey)
++	pqKey, _ := pqsig.GenerateKey()
++	to := common.Address{0xaa}
++	config := pqConfig(u64(20))
++	gspec := pqGenesis(config, ecAddr, pqKey.Address())
++	fee := big.NewInt(params.InitialBaseFee * 2)
++
++	_, blocks, _ := GenerateChainWithGenesis(gspec, beacon.New(ethash.NewFaker()), 2, func(i int, b *BlockGen) {
++		signer := types.MakeSigner(config, b.Number(), b.Timestamp())
++		switch i {
++		case 0:
++			if b.Timestamp() >= 20 {
++				t.Fatalf("unexpected block time %d", b.Timestamp())
++			}
++			b.AddTx(types.MustSignNewTx(ecKey, signer, &types.DynamicFeeTx{
++				ChainID: config.ChainID, GasTipCap: big.NewInt(1), GasFeeCap: fee, Gas: 21000, To: &to, Value: big.NewInt(1),
++			}))
++		case 1:
++			tx, err := types.SignNewPQTx(pqKey, signer, &types.PQTx{
++				ChainID: config.ChainID, GasTipCap: big.NewInt(1), GasFeeCap: fee, Gas: 92712, To: &to, Value: big.NewInt(1),
++			})
++			if err != nil {
++				t.Fatal(err)
++			}
++			b.AddTx(tx)
++		}
++	})
++	chain := newPQChain(t, gspec)
++	if n, err := chain.InsertChain(blocks); err != nil {
++		t.Fatalf("block %d rejected: %v", n, err)
++	}
++	state, _ := chain.State()
++	if state.GetBalance(to).Uint64() != 2 {
++		t.Fatalf("recipient balance %v", state.GetBalance(to))
++	}
++}
+diff -ruN a/core/state_transition.go b/core/state_transition.go
+--- a/core/state_transition.go	2026-12-04 09:28:57
++++ b/core/state_transition.go	2026-12-05 13:55:47
+@@ -84,6 +84,11 @@
+ 	} else {
+ 		gas = params.TxGas
+ 	}
++	// Ksarovar post-quantum fork: every transaction carries a fixed-size
++	// ML-DSA-44 public key and signature (3,732 bytes) that each node verifies.
++	if rules.IsPostQuantum {
++		gas += params.PQTxAuthGas
++	}
+ 	// Add gas for authorizations
+ 	if authList != nil {
+ 		if rules.IsAmsterdam {
+@@ -249,6 +254,11 @@
+ 	floorBase := params.TxGas
+ 	if rules.IsAmsterdam {
+ 		floorBase = intrinsicBaseGasEIP2780(from, to, value)
++	}
++	// Ksarovar post-quantum fork: the authentication bytes are charged on top
++	// of the calldata floor, exactly as in the intrinsic gas.
++	if rules.IsPostQuantum {
++		floorBase += params.PQTxAuthGas
+ 	}
+ 	// Check for overflow
+ 	if (math.MaxUint64-floorBase)/tokenCost < tokens {
+diff -ruN a/core/txpool/legacypool/legacypool.go b/core/txpool/legacypool/legacypool.go
+--- a/core/txpool/legacypool/legacypool.go	2026-12-04 09:28:57
++++ b/core/txpool/legacypool/legacypool.go	2026-12-05 13:56:00
+@@ -297,7 +297,7 @@
+ // FilterType returns whether the legacy pool supports the given transaction type.
+ func (pool *LegacyPool) FilterType(kind byte) bool {
+ 	switch kind {
+-	case types.LegacyTxType, types.AccessListTxType, types.DynamicFeeTxType, types.SetCodeTxType:
++	case types.LegacyTxType, types.AccessListTxType, types.DynamicFeeTxType, types.SetCodeTxType, types.PQTxType:
+ 		return true
+ 	default:
+ 		return false
+@@ -554,7 +554,8 @@
+ 			1<<types.LegacyTxType |
+ 			1<<types.AccessListTxType |
+ 			1<<types.DynamicFeeTxType |
+-			1<<types.SetCodeTxType,
++			1<<types.SetCodeTxType |
++			1<<types.PQTxType,
+ 		MaxSize: txMaxSize,
+ 		MinTip:  pool.gasTip.Load().ToBig(),
+ 	}
+diff -ruN a/core/txpool/legacypool/legacypool_ksarovar_test.go b/core/txpool/legacypool/legacypool_ksarovar_test.go
+--- a/core/txpool/legacypool/legacypool_ksarovar_test.go	1970-01-01 05:30:00
++++ b/core/txpool/legacypool/legacypool_ksarovar_test.go	2026-12-05 14:16:58
+@@ -0,0 +1,68 @@
++// Copyright 2026 The Ksarovar Authors
++// This file is part of the Ksarovar fork of the go-ethereum library.
++
++package legacypool
++
++import (
++	"errors"
++	"math/big"
++	"testing"
++
++	"github.com/ethereum/go-ethereum/common"
++	"github.com/ethereum/go-ethereum/core"
++	"github.com/ethereum/go-ethereum/core/txpool"
++	"github.com/ethereum/go-ethereum/core/types"
++	"github.com/ethereum/go-ethereum/crypto/pqsig"
++	"github.com/ethereum/go-ethereum/params"
++)
++
++// TestLegacyPoolPostQuantum runs post-quantum and secp256k1 transactions
++// through a real legacy pool on a chain that is post-quantum from genesis.
++func TestLegacyPoolPostQuantum(t *testing.T) {
++	zero := uint64(0)
++	cfg := *params.MergedTestChainConfig
++	cfg.ChainID = big.NewInt(8897)
++	cfg.PostQuantumTime = &zero
++
++	pool, ecKey := setupPoolWithConfig(&cfg)
++	defer pool.Close()
++
++	if !pool.Filter(types.NewTx(&types.PQTx{})) {
++		t.Fatal("legacy pool does not claim post-quantum transactions")
++	}
++	key, _ := pqsig.GenerateKey()
++	testAddBalance(pool, key.Address(), new(big.Int).Mul(big.NewInt(10), big.NewInt(params.Ether)))
++
++	signer := types.LatestSigner(&cfg)
++	to := common.Address{0xaa}
++	for nonce := uint64(0); nonce < 3; nonce++ {
++		tx, err := types.SignNewPQTx(key, signer, &types.PQTx{
++			ChainID: cfg.ChainID, Nonce: nonce, GasTipCap: big.NewInt(1), GasFeeCap: big.NewInt(1_000_000_000),
++			Gas: params.TxGas + params.PQTxAuthGas, To: &to, Value: big.NewInt(1),
++		})
++		if err != nil {
++			t.Fatal(err)
++		}
++		if err := pool.addRemoteSync(tx); err != nil {
++			t.Fatalf("nonce %d rejected: %v", nonce, err)
++		}
++	}
++	pending, queued := pool.Stats()
++	if pending != 3 || queued != 0 {
++		t.Fatalf("pending %d queued %d, want 3/0", pending, queued)
++	}
++	if txs, _ := pool.Pending(txpool.PendingFilter{}); len(txs[key.Address()]) != 3 {
++		t.Fatalf("sender has %d pending transactions", len(txs[key.Address()]))
++	}
++	// A secp256k1 transaction is refused.
++	ecTx := types.MustSignNewTx(ecKey, types.NewPragueSigner(cfg.ChainID), &types.DynamicFeeTx{
++		ChainID: cfg.ChainID, GasTipCap: big.NewInt(1), GasFeeCap: big.NewInt(1_000_000_000), Gas: 21000, To: &to, Value: big.NewInt(1),
++	})
++	testAddBalance(pool, common.Address{}, big.NewInt(0))
++	if err := pool.addRemoteSync(ecTx); !errors.Is(err, core.ErrTxTypeNotSupported) {
++		t.Fatalf("secp256k1 transaction: got %v", err)
++	}
++	if err := validatePoolInternals(pool); err != nil {
++		t.Fatal(err)
++	}
++}
+diff -ruN a/core/txpool/validation.go b/core/txpool/validation.go
+--- a/core/txpool/validation.go	2026-12-04 09:28:57
++++ b/core/txpool/validation.go	2026-12-05 13:56:00
+@@ -43,7 +43,7 @@
+ type ValidationOptions struct {
+ 	Config *params.ChainConfig // Chain configuration to selectively validate based on current fork rules
+ 
+-	Accept       uint8    // Bitmap of transaction types that should be accepted for the calling pool
++	Accept       uint64   // Bitmap of transaction types that should be accepted for the calling pool
+ 	MaxSize      uint64   // Maximum size of a transaction that the caller can meaningfully handle
+ 	MaxBlobCount int      // Maximum number of blobs allowed per transaction
+ 	MinTip       *big.Int // Minimum gas tip needed to allow a transaction into the caller pool
+@@ -83,6 +83,14 @@
+ 	}
+ 	if !rules.IsPrague && tx.Type() == types.SetCodeTxType {
+ 		return fmt.Errorf("%w: type %d rejected, pool not yet in Prague", core.ErrTxTypeNotSupported, tx.Type())
++	}
++	// Ksarovar post-quantum fork: from activation on, only ML-DSA-44 signed
++	// transactions are valid; before it, the post-quantum type is not.
++	if rules.IsPostQuantum && tx.Type() != types.PQTxType {
++		return fmt.Errorf("%w: type %d rejected, only post-quantum (type %d, ML-DSA-44) transactions are valid after the post-quantum fork", core.ErrTxTypeNotSupported, tx.Type(), types.PQTxType)
++	}
++	if !rules.IsPostQuantum && tx.Type() == types.PQTxType {
++		return fmt.Errorf("%w: type %d rejected, pool not yet in the post-quantum fork", core.ErrTxTypeNotSupported, tx.Type())
+ 	}
+ 	// Check whether the init code size has been exceeded
+ 	if tx.To() == nil {
+diff -ruN a/core/txpool/validation_ksarovar_test.go b/core/txpool/validation_ksarovar_test.go
+--- a/core/txpool/validation_ksarovar_test.go	1970-01-01 05:30:00
++++ b/core/txpool/validation_ksarovar_test.go	2026-12-05 14:16:58
+@@ -0,0 +1,86 @@
++// Copyright 2026 The Ksarovar Authors
++// This file is part of the Ksarovar fork of the go-ethereum library.
++
++package txpool
++
++import (
++	"errors"
++	"math/big"
++	"testing"
++
++	"github.com/ethereum/go-ethereum/common"
++	"github.com/ethereum/go-ethereum/core"
++	"github.com/ethereum/go-ethereum/core/types"
++	"github.com/ethereum/go-ethereum/crypto"
++	"github.com/ethereum/go-ethereum/crypto/pqsig"
++	"github.com/ethereum/go-ethereum/params"
++)
++
++func TestValidateTransactionPostQuantum(t *testing.T) {
++	zero := uint64(0)
++	pqCfg := *params.MergedTestChainConfig
++	pqCfg.ChainID = big.NewInt(8897)
++	pqCfg.PostQuantumTime = &zero
++	classicCfg := pqCfg
++	classicCfg.PostQuantumTime = nil
++
++	head := &types.Header{Number: big.NewInt(1), Difficulty: common.Big0, Time: 12, GasLimit: 60_000_000, BaseFee: big.NewInt(params.InitialBaseFee)}
++	opts := func(cfg *params.ChainConfig) *ValidationOptions {
++		return &ValidationOptions{
++			Config:  cfg,
++			Accept:  1<<types.LegacyTxType | 1<<types.AccessListTxType | 1<<types.DynamicFeeTxType | 1<<types.SetCodeTxType | 1<<types.PQTxType,
++			MaxSize: 128 * 1024,
++			MinTip:  big.NewInt(1),
++		}
++	}
++	key, _ := pqsig.GenerateKey()
++	ecKey, _ := crypto.GenerateKey()
++	to := common.Address{0xaa}
++	fee := big.NewInt(params.InitialBaseFee * 2)
++	pqSigner := types.LatestSigner(&pqCfg)
++
++	pqTx := func(gas uint64) *types.Transaction {
++		tx, err := types.SignNewPQTx(key, pqSigner, &types.PQTx{ChainID: pqCfg.ChainID, GasTipCap: big.NewInt(1), GasFeeCap: fee, Gas: gas, To: &to, Value: big.NewInt(1)})
++		if err != nil {
++			t.Fatal(err)
++		}
++		return tx
++	}
++	ecTx := types.MustSignNewTx(ecKey, types.LatestSigner(&classicCfg), &types.DynamicFeeTx{ChainID: pqCfg.ChainID, GasTipCap: big.NewInt(1), GasFeeCap: fee, Gas: 21000, To: &to, Value: big.NewInt(1)})
++	legacyTx := types.MustSignNewTx(ecKey, types.LatestSigner(&classicCfg), &types.LegacyTx{GasPrice: fee, Gas: 21000, To: &to, Value: big.NewInt(1)})
++
++	good := pqTx(params.TxGas + params.PQTxAuthGas)
++	tampered := types.NewTx(&types.PQTx{ChainID: pqCfg.ChainID, GasTipCap: big.NewInt(1), GasFeeCap: fee, Gas: 100_000, To: &to, Value: big.NewInt(2), PublicKey: good.PQPublicKey(), Signature: good.PQSignature()})
++
++	cases := []struct {
++		name   string
++		cfg    *params.ChainConfig
++		tx     *types.Transaction
++		signer types.Signer
++		want   error
++	}{
++		{"pq tx after fork", &pqCfg, good, pqSigner, nil},
++		{"pq tx with 21000 gas", &pqCfg, pqTx(21000), pqSigner, core.ErrIntrinsicGas},
++		{"pq tx one gas short", &pqCfg, pqTx(params.TxGas + params.PQTxAuthGas - 1), pqSigner, core.ErrIntrinsicGas},
++		{"tampered pq tx", &pqCfg, tampered, pqSigner, ErrInvalidSender},
++		{"dynamic fee tx after fork", &pqCfg, ecTx, pqSigner, core.ErrTxTypeNotSupported},
++		{"legacy tx after fork", &pqCfg, legacyTx, pqSigner, core.ErrTxTypeNotSupported},
++		{"pq tx without fork", &classicCfg, good, types.LatestSigner(&classicCfg), core.ErrTxTypeNotSupported},
++		{"dynamic fee tx without fork", &classicCfg, ecTx, types.LatestSigner(&classicCfg), nil},
++	}
++	for _, tc := range cases {
++		err := ValidateTransaction(tc.tx, head, tc.signer, opts(tc.cfg))
++		if tc.want == nil && err != nil {
++			t.Errorf("%s: unexpected error %v", tc.name, err)
++		}
++		if tc.want != nil && !errors.Is(err, tc.want) {
++			t.Errorf("%s: got %v, want %v", tc.name, err, tc.want)
++		}
++	}
++	// The blob pool never takes post-quantum transactions.
++	blobOpts := opts(&pqCfg)
++	blobOpts.Accept = 1 << types.BlobTxType
++	if err := ValidateTransaction(good, head, pqSigner, blobOpts); !errors.Is(err, core.ErrTxTypeNotSupported) {
++		t.Errorf("blob pool: got %v", err)
++	}
++}
+diff -ruN a/core/types/receipt.go b/core/types/receipt.go
+--- a/core/types/receipt.go	2026-12-04 09:28:57
++++ b/core/types/receipt.go	2026-12-05 13:55:18
+@@ -205,7 +205,7 @@
+ 		return errShortTypedReceipt
+ 	}
+ 	switch b[0] {
+-	case DynamicFeeTxType, AccessListTxType, BlobTxType, SetCodeTxType:
++	case DynamicFeeTxType, AccessListTxType, BlobTxType, SetCodeTxType, PQTxType:
+ 		var data receiptRLP
+ 		err := rlp.DecodeBytes(b[1:], &data)
+ 		if err != nil {
+@@ -368,7 +368,7 @@
+ 	}
+ 	w.WriteByte(r.Type)
+ 	switch r.Type {
+-	case AccessListTxType, DynamicFeeTxType, BlobTxType, SetCodeTxType:
++	case AccessListTxType, DynamicFeeTxType, BlobTxType, SetCodeTxType, PQTxType:
+ 		rlp.Encode(w, data)
+ 	default:
+ 		// For unsupported types, write nothing. Since this is for
+diff -ruN a/core/types/transaction.go b/core/types/transaction.go
+--- a/core/types/transaction.go	2026-12-04 09:28:57
++++ b/core/types/transaction.go	2026-12-05 13:54:48
+@@ -52,6 +52,10 @@
+ 	DynamicFeeTxType = 0x02
+ 	BlobTxType       = 0x03
+ 	SetCodeTxType    = 0x04
++
++	// PQTxType is the Ksarovar post-quantum (ML-DSA-44 signed) transaction,
++	// valid only once ChainConfig.PostQuantumTime is reached. See tx_pq.go.
++	PQTxType = 0x10
+ )
+ 
+ // Transaction is an Ethereum transaction.
+@@ -219,6 +223,8 @@
+ 		inner = new(BlobTx)
+ 	case SetCodeTxType:
+ 		inner = new(SetCodeTx)
++	case PQTxType:
++		inner = new(PQTx)
+ 	default:
+ 		return nil, ErrTxTypeNotSupported
+ 	}
+diff -ruN a/core/types/transaction_marshalling.go b/core/types/transaction_marshalling.go
+--- a/core/types/transaction_marshalling.go	2026-12-04 09:28:57
++++ b/core/types/transaction_marshalling.go	2026-12-05 15:41:57
+@@ -49,6 +49,10 @@
+ 	S                    *hexutil.Big           `json:"s"`
+ 	YParity              *hexutil.Uint64        `json:"yParity,omitempty"`
+ 
++	// Post-quantum (PQTxType) authentication:
++	PublicKey   *hexutil.Bytes `json:"pqPublicKey,omitempty"`
++	PQSignature *hexutil.Bytes `json:"pqSignature,omitempty"`
++
+ 	// Blob transaction sidecar encoding:
+ 	Blobs       []kzg4844.Blob       `json:"blobs,omitempty"`
+ 	Commitments []kzg4844.Commitment `json:"commitments,omitempty"`
+@@ -170,6 +174,19 @@
+ 		enc.S = (*hexutil.Big)(itx.S.ToBig())
+ 		yparity := itx.V.Uint64()
+ 		enc.YParity = (*hexutil.Uint64)(&yparity)
++
++	case *PQTx:
++		enc.ChainID = (*hexutil.Big)(itx.ChainID)
++		enc.Nonce = (*hexutil.Uint64)(&itx.Nonce)
++		enc.To = tx.To()
++		enc.Gas = (*hexutil.Uint64)(&itx.Gas)
++		enc.MaxFeePerGas = (*hexutil.Big)(itx.GasFeeCap)
++		enc.MaxPriorityFeePerGas = (*hexutil.Big)(itx.GasTipCap)
++		enc.Value = (*hexutil.Big)(itx.Value)
++		enc.Input = (*hexutil.Bytes)(&itx.Data)
++		enc.AccessList = &itx.AccessList
++		enc.PublicKey = (*hexutil.Bytes)(&itx.PublicKey)
++		enc.PQSignature = (*hexutil.Bytes)(&itx.Signature)
+ 	}
+ 	return json.Marshal(&enc)
+ }
+@@ -509,6 +526,52 @@
+ 				return err
+ 			}
+ 		}
++
++	case PQTxType:
++		var itx PQTx
++		inner = &itx
++		if dec.ChainID == nil {
++			return errors.New("missing required field 'chainId' in transaction")
++		}
++		itx.ChainID = (*big.Int)(dec.ChainID)
++		if dec.Nonce == nil {
++			return errors.New("missing required field 'nonce' in transaction")
++		}
++		itx.Nonce = uint64(*dec.Nonce)
++		if dec.To != nil {
++			itx.To = dec.To
++		}
++		if dec.Gas == nil {
++			return errors.New("missing required field 'gas' for txdata")
++		}
++		itx.Gas = uint64(*dec.Gas)
++		if dec.MaxPriorityFeePerGas == nil {
++			return errors.New("missing required field 'maxPriorityFeePerGas' for txdata")
++		}
++		itx.GasTipCap = (*big.Int)(dec.MaxPriorityFeePerGas)
++		if dec.MaxFeePerGas == nil {
++			return errors.New("missing required field 'maxFeePerGas' for txdata")
++		}
++		itx.GasFeeCap = (*big.Int)(dec.MaxFeePerGas)
++		if dec.Value == nil {
++			return errors.New("missing required field 'value' in transaction")
++		}
++		itx.Value = (*big.Int)(dec.Value)
++		if dec.Input == nil {
++			return errors.New("missing required field 'input' in transaction")
++		}
++		itx.Data = *dec.Input
++		if dec.AccessList != nil {
++			itx.AccessList = *dec.AccessList
++		}
++		if dec.PublicKey == nil {
++			return errors.New("missing required field 'pqPublicKey' in transaction")
++		}
++		itx.PublicKey = *dec.PublicKey
++		if dec.PQSignature == nil {
++			return errors.New("missing required field 'pqSignature' in transaction")
++		}
++		itx.Signature = *dec.PQSignature
+ 
+ 	default:
+ 		return ErrTxTypeNotSupported
+diff -ruN a/core/types/transaction_signing.go b/core/types/transaction_signing.go
+--- a/core/types/transaction_signing.go	2026-12-04 09:28:57
++++ b/core/types/transaction_signing.go	2026-12-05 13:54:48
+@@ -41,6 +41,8 @@
+ func MakeSigner(config *params.ChainConfig, blockNumber *big.Int, blockTime uint64) Signer {
+ 	var signer Signer
+ 	switch {
++	case config.IsPostQuantum(blockNumber, blockTime):
++		signer = NewPostQuantumSigner(config.ChainID)
+ 	case config.IsPrague(blockNumber, blockTime):
+ 		signer = NewPragueSigner(config.ChainID)
+ 	case config.IsCancun(blockNumber, blockTime):
+@@ -70,6 +72,12 @@
+ 	var signer Signer
+ 	if config.ChainID != nil {
+ 		switch {
++		case config.PostQuantumTime != nil && *config.PostQuantumTime == 0:
++			// Post-quantum from genesis: secp256k1 transactions are never valid.
++			signer = NewPostQuantumSigner(config.ChainID)
++		case config.PostQuantumTime != nil:
++			// Post-quantum fork scheduled later: accept both until it activates.
++			signer = NewPostQuantumTransitionSigner(config.ChainID)
+ 		case config.PragueTime != nil:
+ 			signer = NewPragueSigner(config.ChainID)
+ 		case config.CancunTime != nil:
+@@ -262,6 +270,9 @@
+ 	if tx.ChainId().Cmp(s.chainID) != 0 {
+ 		return common.Address{}, errInvalidChainID(tx.ChainId(), s.chainID)
+ 	}
++	if tt == PQTxType {
++		return pqSender(tx, s.Hash(tx))
++	}
+ 	// 'modern' txs are defined to use 0 and 1 as their recovery
+ 	// id, add 27 to become equivalent to unprotected Homestead signatures.
+ 	V, R, S := tx.RawSignatureValues()
+@@ -277,6 +288,9 @@
+ 	if tt == LegacyTxType {
+ 		return s.legacy.SignatureValues(tx, sig)
+ 	}
++	if tt == PQTxType {
++		return nil, nil, nil, ErrPQSignerRequired
++	}
+ 	// Check that chain ID of tx matches the signer. We also accept ID zero here,
+ 	// because it indicates that the chain ID was not specified in the tx.
+ 	if tx.inner.chainID().Sign() != 0 && tx.inner.chainID().Cmp(s.chainID) != 0 {
+@@ -299,6 +313,26 @@
+ // - legacy Homestead transactions.
+ func NewPragueSigner(chainId *big.Int) Signer {
+ 	return newModernSigner(chainId, forks.Prague)
++}
++
++// NewPostQuantumSigner returns the Ksarovar post-quantum signer. It accepts
++// only ML-DSA-44 signed transactions (PQTxType); every secp256k1 transaction
++// type is rejected with ErrTxTypeNotSupported.
++func NewPostQuantumSigner(chainId *big.Int) Signer {
++	s := newModernSigner(chainId, forks.Prague).(*modernSigner)
++	s.txtypes = txtypeSet{}
++	s.txtypes.set(PQTxType)
++	return s
++}
++
++// NewPostQuantumTransitionSigner returns a signer that accepts post-quantum
++// transactions in addition to everything NewPragueSigner accepts. It is only
++// used as LatestSigner of a chain whose post-quantum fork is scheduled after
++// genesis; blocks are always validated with MakeSigner.
++func NewPostQuantumTransitionSigner(chainId *big.Int) Signer {
++	s := newModernSigner(chainId, forks.Prague).(*modernSigner)
++	s.txtypes.set(PQTxType)
++	return s
+ }
+ 
+ // NewCancunSigner returns a signer that accepts
+diff -ruN a/core/types/tx_pq.go b/core/types/tx_pq.go
+--- a/core/types/tx_pq.go	1970-01-01 05:30:00
++++ b/core/types/tx_pq.go	2026-12-05 13:54:32
+@@ -0,0 +1,214 @@
++// Copyright 2026 The Ksarovar Authors
++// This file is part of the Ksarovar fork of the go-ethereum library.
++//
++// The go-ethereum library is free software: you can redistribute it and/or modify
++// it under the terms of the GNU Lesser General Public License as published by
++// the Free Software Foundation, either version 3 of the License, or
++// (at your option) any later version.
++
++package types
++
++import (
++	"bytes"
++	"errors"
++	"fmt"
++	"math/big"
++
++	"github.com/ethereum/go-ethereum/common"
++	"github.com/ethereum/go-ethereum/crypto/pqsig"
++	"github.com/ethereum/go-ethereum/rlp"
++)
++
++// PQTx is the Ksarovar post-quantum transaction (type PQTxType = 0x10).
++//
++// It carries the same fields and fee semantics as an EIP-1559 dynamic fee
++// transaction, but it is authenticated with an ML-DSA-44 (FIPS 204) signature
++// instead of a secp256k1 ECDSA signature. Because ML-DSA has no public key
++// recovery, the transaction carries the sender's public key; the sender address
++// is keccak256(PublicKey)[12:].
++//
++// The signed message is the signature hash
++//
++//	keccak256(0x10 || rlp([chainId, nonce, maxPriorityFeePerGas, maxFeePerGas,
++//	                       gas, to, value, data, accessList, publicKey]))
++//
++// signed with the FIPS 204 context string pqsig.TxContext. The public key is
++// part of the signed message, so a signature cannot be re-attributed to a
++// different key.
++type PQTx struct {
++	ChainID    *big.Int
++	Nonce      uint64
++	GasTipCap  *big.Int // a.k.a. maxPriorityFeePerGas
++	GasFeeCap  *big.Int // a.k.a. maxFeePerGas
++	Gas        uint64
++	To         *common.Address `rlp:"nil"` // nil means contract creation
++	Value      *big.Int
++	Data       []byte
++	AccessList AccessList
++
++	// Authentication: ML-DSA-44 public key (1312 bytes) and signature (2420 bytes).
++	PublicKey []byte
++	Signature []byte
++}
++
++var (
++	// ErrPQSignerRequired is returned when a post-quantum transaction is
++	// handed to the secp256k1 signing path (SignTx / WithSignature).
++	ErrPQSignerRequired = errors.New("post-quantum transaction must be signed with SignPQTx")
++	// ErrNotPQTx is returned by SignPQTx for any other transaction type.
++	ErrNotPQTx = errors.New("not a post-quantum transaction")
++)
++
++// copy creates a deep copy of the transaction data and initializes all fields.
++func (tx *PQTx) copy() TxData {
++	cpy := &PQTx{
++		Nonce: tx.Nonce,
++		To:    copyAddressPtr(tx.To),
++		Data:  common.CopyBytes(tx.Data),
++		Gas:   tx.Gas,
++		// These are copied below.
++		AccessList: make(AccessList, len(tx.AccessList)),
++		Value:      new(big.Int),
++		ChainID:    new(big.Int),
++		GasTipCap:  new(big.Int),
++		GasFeeCap:  new(big.Int),
++		PublicKey:  common.CopyBytes(tx.PublicKey),
++		Signature:  common.CopyBytes(tx.Signature),
++	}
++	copy(cpy.AccessList, tx.AccessList)
++	if tx.Value != nil {
++		cpy.Value.Set(tx.Value)
++	}
++	if tx.ChainID != nil {
++		cpy.ChainID.Set(tx.ChainID)
++	}
++	if tx.GasTipCap != nil {
++		cpy.GasTipCap.Set(tx.GasTipCap)
++	}
++	if tx.GasFeeCap != nil {
++		cpy.GasFeeCap.Set(tx.GasFeeCap)
++	}
++	return cpy
++}
++
++// accessors for innerTx.
++func (tx *PQTx) txType() byte           { return PQTxType }
++func (tx *PQTx) chainID() *big.Int      { return tx.ChainID }
++func (tx *PQTx) accessList() AccessList { return tx.AccessList }
++func (tx *PQTx) data() []byte           { return tx.Data }
++func (tx *PQTx) gas() uint64            { return tx.Gas }
++func (tx *PQTx) gasFeeCap() *big.Int    { return tx.GasFeeCap }
++func (tx *PQTx) gasTipCap() *big.Int    { return tx.GasTipCap }
++func (tx *PQTx) gasPrice() *big.Int     { return tx.GasFeeCap }
++func (tx *PQTx) value() *big.Int        { return tx.Value }
++func (tx *PQTx) nonce() uint64          { return tx.Nonce }
++func (tx *PQTx) to() *common.Address    { return tx.To }
++
++func (tx *PQTx) effectiveGasPrice(dst *big.Int, baseFee *big.Int) *big.Int {
++	if baseFee == nil {
++		return dst.Set(tx.GasFeeCap)
++	}
++	tip := dst.Sub(tx.GasFeeCap, baseFee)
++	if tip.Cmp(tx.GasTipCap) > 0 {
++		tip.Set(tx.GasTipCap)
++	}
++	return tip.Add(tip, baseFee)
++}
++
++// rawSignatureValues returns zero V, R, S: a post-quantum transaction has no
++// secp256k1 signature. Fresh values are returned so callers may mutate them.
++func (tx *PQTx) rawSignatureValues() (v, r, s *big.Int) {
++	return new(big.Int), new(big.Int), new(big.Int)
++}
++
++// setSignatureValues only records the chain ID. The secp256k1 values have no
++// meaning for this type; the ML-DSA signature is attached by SignPQTx.
++func (tx *PQTx) setSignatureValues(chainID, v, r, s *big.Int) {
++	tx.ChainID = chainID
++}
++
++func (tx *PQTx) encode(b *bytes.Buffer) error {
++	return rlp.Encode(b, tx)
++}
++
++func (tx *PQTx) decode(input []byte) error {
++	return rlp.DecodeBytes(input, tx)
++}
++
++func (tx *PQTx) sigHash(chainID *big.Int) common.Hash {
++	return prefixedRlpHash(
++		PQTxType,
++		[]any{
++			chainID,
++			tx.Nonce,
++			tx.GasTipCap,
++			tx.GasFeeCap,
++			tx.Gas,
++			tx.To,
++			tx.Value,
++			tx.Data,
++			tx.AccessList,
++			tx.PublicKey,
++		})
++}
++
++// PQPublicKey returns a copy of the ML-DSA-44 public key of a post-quantum
++// transaction, or nil for any other transaction type.
++func (tx *Transaction) PQPublicKey() []byte {
++	if inner, ok := tx.inner.(*PQTx); ok {
++		return common.CopyBytes(inner.PublicKey)
++	}
++	return nil
++}
++
++// PQSignature returns a copy of the ML-DSA-44 signature of a post-quantum
++// transaction, or nil for any other transaction type.
++func (tx *Transaction) PQSignature() []byte {
++	if inner, ok := tx.inner.(*PQTx); ok {
++		return common.CopyBytes(inner.Signature)
++	}
++	return nil
++}
++
++// SignPQTx signs a post-quantum transaction with an ML-DSA-44 key. It sets the
++// transaction's public key (and its chain ID, if zero) and returns a new signed
++// transaction; tx itself is not modified.
++func SignPQTx(tx *Transaction, s Signer, key *pqsig.PrivateKey) (*Transaction, error) {
++	inner, ok := tx.inner.(*PQTx)
++	if !ok {
++		return nil, fmt.Errorf("%w: type %d", ErrNotPQTx, tx.Type())
++	}
++	cpy := inner.copy().(*PQTx)
++	if cpy.ChainID.Sign() == 0 {
++		cpy.ChainID = new(big.Int).Set(s.ChainID())
++	} else if cpy.ChainID.Cmp(s.ChainID()) != 0 {
++		return nil, errInvalidChainID(cpy.ChainID, s.ChainID())
++	}
++	cpy.PublicKey = key.PublicKey()
++	cpy.Signature = nil
++	h := cpy.sigHash(s.ChainID())
++	sig, err := key.Sign(h[:], pqsig.TxContext)
++	if err != nil {
++		return nil, err
++	}
++	cpy.Signature = sig
++	return &Transaction{inner: cpy, time: tx.time}, nil
++}
++
++// SignNewPQTx creates a post-quantum transaction and signs it.
++func SignNewPQTx(key *pqsig.PrivateKey, s Signer, txdata *PQTx) (*Transaction, error) {
++	return SignPQTx(NewTx(txdata), s, key)
++}
++
++// pqSender verifies the ML-DSA-44 signature of a post-quantum transaction and
++// returns the address of the signing key.
++func pqSender(tx *Transaction, sighash common.Hash) (common.Address, error) {
++	inner, ok := tx.inner.(*PQTx)
++	if !ok {
++		return common.Address{}, ErrTxTypeNotSupported
++	}
++	if err := pqsig.Verify(inner.PublicKey, sighash[:], inner.Signature, pqsig.TxContext); err != nil {
++		return common.Address{}, fmt.Errorf("%w: %v", ErrInvalidSig, err)
++	}
++	return pqsig.PubkeyToAddress(inner.PublicKey), nil
++}
+diff -ruN a/core/types/tx_pq_test.go b/core/types/tx_pq_test.go
+--- a/core/types/tx_pq_test.go	1970-01-01 05:30:00
++++ b/core/types/tx_pq_test.go	2026-12-05 15:41:47
+@@ -0,0 +1,317 @@
++// Copyright 2026 The Ksarovar Authors
++// This file is part of the Ksarovar fork of the go-ethereum library.
++
++package types
++
++import (
++	"bytes"
++	"encoding/json"
++	"errors"
++	"math/big"
++	"testing"
++
++	"github.com/ethereum/go-ethereum/common"
++	"github.com/ethereum/go-ethereum/crypto"
++	"github.com/ethereum/go-ethereum/crypto/pqsig"
++	"github.com/ethereum/go-ethereum/params"
++	"github.com/ethereum/go-ethereum/rlp"
++)
++
++var pqTestChainID = big.NewInt(8897)
++
++func pqTestKey(t testing.TB) *pqsig.PrivateKey {
++	t.Helper()
++	k, err := pqsig.GenerateKey()
++	if err != nil {
++		t.Fatal(err)
++	}
++	return k
++}
++
++func pqTestTx(t testing.TB, key *pqsig.PrivateKey, nonce uint64) *Transaction {
++	t.Helper()
++	to := common.HexToAddress("0x00000000000000000000000000000000000000aa")
++	tx, err := SignNewPQTx(key, NewPostQuantumSigner(pqTestChainID), &PQTx{
++		ChainID:    pqTestChainID,
++		Nonce:      nonce,
++		GasTipCap:  big.NewInt(1),
++		GasFeeCap:  big.NewInt(2_000_000_000),
++		Gas:        100_000,
++		To:         &to,
++		Value:      big.NewInt(12345),
++		Data:       []byte{0xde, 0xad, 0xbe, 0xef},
++		AccessList: AccessList{{Address: to, StorageKeys: []common.Hash{{1}}}},
++	})
++	if err != nil {
++		t.Fatal(err)
++	}
++	return tx
++}
++
++func TestPQTxSignAndSender(t *testing.T) {
++	key := pqTestKey(t)
++	tx := pqTestTx(t, key, 7)
++	if tx.Type() != PQTxType {
++		t.Fatalf("type %d", tx.Type())
++	}
++	if len(tx.PQPublicKey()) != pqsig.PublicKeyLength || len(tx.PQSignature()) != pqsig.SignatureLength {
++		t.Fatal("public key or signature missing")
++	}
++	from, err := Sender(NewPostQuantumSigner(pqTestChainID), tx)
++	if err != nil {
++		t.Fatalf("sender: %v", err)
++	}
++	if from != key.Address() {
++		t.Fatalf("sender %x, want %x", from, key.Address())
++	}
++	// V, R, S are zero for this type.
++	v, r, s := tx.RawSignatureValues()
++	if v.Sign() != 0 || r.Sign() != 0 || s.Sign() != 0 {
++		t.Fatal("expected zero secp256k1 signature values")
++	}
++	// The transaction-level getters expose the EIP-1559 fields.
++	if tx.Nonce() != 7 || tx.Gas() != 100_000 || tx.Value().Int64() != 12345 || tx.GasTipCap().Int64() != 1 {
++		t.Fatal("field getters returned wrong values")
++	}
++	// Signing does not mutate the unsigned input transaction.
++	unsigned := NewTx(&PQTx{ChainID: pqTestChainID, GasTipCap: big.NewInt(0), GasFeeCap: big.NewInt(0), Value: big.NewInt(0)})
++	if _, err := SignPQTx(unsigned, NewPostQuantumSigner(pqTestChainID), key); err != nil {
++		t.Fatal(err)
++	}
++	if unsigned.PQPublicKey() != nil || unsigned.PQSignature() != nil {
++		t.Fatal("SignPQTx mutated its input")
++	}
++}
++
++func TestPQTxEncodingRoundTrip(t *testing.T) {
++	key := pqTestKey(t)
++	tx := pqTestTx(t, key, 1)
++
++	// Canonical (binary) encoding.
++	enc, err := tx.MarshalBinary()
++	if err != nil {
++		t.Fatal(err)
++	}
++	if enc[0] != PQTxType {
++		t.Fatalf("envelope type byte %#x", enc[0])
++	}
++	var dec Transaction
++	if err := dec.UnmarshalBinary(enc); err != nil {
++		t.Fatal(err)
++	}
++	if dec.Hash() != tx.Hash() {
++		t.Fatal("hash changed across binary round trip")
++	}
++	from, err := Sender(NewPostQuantumSigner(pqTestChainID), &dec)
++	if err != nil || from != key.Address() {
++		t.Fatalf("sender after decode: %x %v", from, err)
++	}
++	// Network (RLP) encoding, as used in block bodies.
++	rlpEnc, err := rlp.EncodeToBytes(tx)
++	if err != nil {
++		t.Fatal(err)
++	}
++	var dec2 Transaction
++	if err := rlp.DecodeBytes(rlpEnc, &dec2); err != nil {
++		t.Fatal(err)
++	}
++	if dec2.Hash() != tx.Hash() {
++		t.Fatal("hash changed across RLP round trip")
++	}
++	// Size includes the 3,732 authentication bytes.
++	if tx.Size() < pqsig.PublicKeyLength+pqsig.SignatureLength || tx.Size() != uint64(len(enc)) {
++		t.Fatalf("size %d, encoding %d", tx.Size(), len(enc))
++	}
++	// JSON.
++	js, err := json.Marshal(tx)
++	if err != nil {
++		t.Fatal(err)
++	}
++	var dec3 Transaction
++	if err := json.Unmarshal(js, &dec3); err != nil {
++		t.Fatalf("json decode: %v\n%s", err, js)
++	}
++	if dec3.Hash() != tx.Hash() {
++		t.Fatal("hash changed across JSON round trip")
++	}
++	var fields map[string]any
++	_ = json.Unmarshal(js, &fields)
++	if fields["type"] != "0x10" || fields["pqPublicKey"] == nil || fields["pqSignature"] == nil || fields["signature"] != nil {
++		t.Fatalf("unexpected JSON fields: %s", js)
++	}
++}
++
++func TestPQTxTamperingDetected(t *testing.T) {
++	key, other := pqTestKey(t), pqTestKey(t)
++	signer := NewPostQuantumSigner(pqTestChainID)
++	tx := pqTestTx(t, key, 3)
++	base := tx.inner.(*PQTx)
++
++	mutate := func(f func(*PQTx)) *Transaction {
++		cpy := base.copy().(*PQTx)
++		f(cpy)
++		return NewTx(cpy)
++	}
++	cases := map[string]*Transaction{
++		"nonce":       mutate(func(p *PQTx) { p.Nonce++ }),
++		"value":       mutate(func(p *PQTx) { p.Value = big.NewInt(1) }),
++		"recipient":   mutate(func(p *PQTx) { p.To = &common.Address{1} }),
++		"data":        mutate(func(p *PQTx) { p.Data = []byte{1} }),
++		"gas":         mutate(func(p *PQTx) { p.Gas++ }),
++		"fee cap":     mutate(func(p *PQTx) { p.GasFeeCap = big.NewInt(1) }),
++		"tip":         mutate(func(p *PQTx) { p.GasTipCap = big.NewInt(2) }),
++		"access list": mutate(func(p *PQTx) { p.AccessList = nil }),
++		// Swapping in another public key must not re-attribute the signature.
++		"public key": mutate(func(p *PQTx) { p.PublicKey = other.PublicKey() }),
++		"signature":  mutate(func(p *PQTx) { p.Signature[10] ^= 0xff }),
++		"no sig":     mutate(func(p *PQTx) { p.Signature = nil }),
++		"no key":     mutate(func(p *PQTx) { p.PublicKey = nil }),
++	}
++	for name, bad := range cases {
++		if _, err := Sender(signer, bad); !errors.Is(err, ErrInvalidSig) {
++			t.Errorf("%s: tampered transaction accepted (err %v)", name, err)
++		}
++	}
++	// A signature made for one chain is invalid on another.
++	if _, err := Sender(NewPostQuantumSigner(big.NewInt(1)), tx); !errors.Is(err, ErrInvalidChainId) {
++		t.Errorf("cross-chain replay: got %v", err)
++	}
++	wrongChain := mutate(func(p *PQTx) { p.ChainID = big.NewInt(1) })
++	if _, err := Sender(signer, wrongChain); !errors.Is(err, ErrInvalidChainId) {
++		t.Errorf("chain id mismatch: got %v", err)
++	}
++}
++
++func TestPQTxNotVerifiableWithEmptyContext(t *testing.T) {
++	// Transaction signatures use the context "ksarovar/tx/v1". The ML-DSA
++	// precompile uses the empty context, so a transaction signature must not
++	// verify there (and vice versa).
++	key := pqTestKey(t)
++	tx := pqTestTx(t, key, 0)
++	h := NewPostQuantumSigner(pqTestChainID).Hash(tx)
++	if err := pqsig.Verify(tx.PQPublicKey(), h[:], tx.PQSignature(), ""); err == nil {
++		t.Fatal("transaction signature verified under the empty context")
++	}
++	if err := pqsig.Verify(tx.PQPublicKey(), h[:], tx.PQSignature(), pqsig.TxContext); err != nil {
++		t.Fatalf("transaction signature rejected under its own context: %v", err)
++	}
++}
++
++func TestPQSignerRejectsSecp256k1(t *testing.T) {
++	ecKey, _ := crypto.GenerateKey()
++	pqSigner := NewPostQuantumSigner(pqTestChainID)
++	prague := NewPragueSigner(pqTestChainID)
++	to := common.Address{0xaa}
++
++	ecdsaTxs := map[string]TxData{
++		"legacy":      &LegacyTx{Nonce: 0, GasPrice: big.NewInt(1), Gas: 21000, To: &to, Value: big.NewInt(1)},
++		"access list": &AccessListTx{ChainID: pqTestChainID, GasPrice: big.NewInt(1), Gas: 21000, To: &to, Value: big.NewInt(1)},
++		"dynamic fee": &DynamicFeeTx{ChainID: pqTestChainID, GasTipCap: big.NewInt(1), GasFeeCap: big.NewInt(1), Gas: 21000, To: &to, Value: big.NewInt(1)},
++	}
++	for name, data := range ecdsaTxs {
++		tx := MustSignNewTx(ecKey, prague, data)
++		if _, err := Sender(prague, tx); err != nil {
++			t.Fatalf("%s: prague signer rejects its own tx: %v", name, err)
++		}
++		if _, err := Sender(pqSigner, tx); !errors.Is(err, ErrTxTypeNotSupported) {
++			t.Errorf("%s: post-quantum signer accepted a secp256k1 transaction (err %v)", name, err)
++		}
++	}
++	// The secp256k1 signers do not know the post-quantum type.
++	pqTx := pqTestTx(t, pqTestKey(t), 0)
++	if _, err := Sender(prague, pqTx); !errors.Is(err, ErrTxTypeNotSupported) {
++		t.Errorf("prague signer accepted a post-quantum transaction (err %v)", err)
++	}
++	// The secp256k1 signing path refuses post-quantum transactions.
++	if _, err := SignTx(pqTx, pqSigner, ecKey); !errors.Is(err, ErrPQSignerRequired) {
++		t.Errorf("SignTx on post-quantum tx: got %v", err)
++	}
++	if _, err := SignPQTx(MustSignNewTx(ecKey, prague, ecdsaTxs["dynamic fee"]), pqSigner, pqTestKey(t)); !errors.Is(err, ErrNotPQTx) {
++		t.Errorf("SignPQTx on dynamic fee tx: got %v", err)
++	}
++}
++
++func TestPQSignerSelection(t *testing.T) {
++	zero, later := uint64(0), uint64(1000)
++
++	pqGenesis := *params.MergedTestChainConfig
++	pqGenesis.ChainID = pqTestChainID
++	pqGenesis.PostQuantumTime = &zero
++
++	scheduled := pqGenesis
++	scheduled.PostQuantumTime = &later
++
++	pqTx := pqTestTx(t, pqTestKey(t), 0)
++	ecKey, _ := crypto.GenerateKey()
++	ecTx := MustSignNewTx(ecKey, NewPragueSigner(pqTestChainID), &DynamicFeeTx{ChainID: pqTestChainID, GasTipCap: big.NewInt(1), GasFeeCap: big.NewInt(1), Gas: 21000})
++
++	accepts := func(s Signer, tx *Transaction) bool { _, err := s.Sender(tx); return err == nil }
++
++	// Post-quantum from genesis: MakeSigner and LatestSigner are strict.
++	for name, s := range map[string]Signer{
++		"MakeSigner":   MakeSigner(&pqGenesis, big.NewInt(1), 0),
++		"LatestSigner": LatestSigner(&pqGenesis),
++	} {
++		if !accepts(s, pqTx) || accepts(s, ecTx) {
++			t.Errorf("pq-from-genesis %s: pq=%v ecdsa=%v", name, accepts(s, pqTx), accepts(s, ecTx))
++		}
++	}
++	// Scheduled fork: before activation only secp256k1, after only post-quantum.
++	before := MakeSigner(&scheduled, big.NewInt(1), later-1)
++	after := MakeSigner(&scheduled, big.NewInt(1), later)
++	if accepts(before, pqTx) || !accepts(before, ecTx) {
++		t.Error("before the fork: wrong acceptance")
++	}
++	if !accepts(after, pqTx) || accepts(after, ecTx) {
++		t.Error("after the fork: wrong acceptance")
++	}
++	// LatestSigner of a scheduled fork accepts both (transaction pools).
++	latest := LatestSigner(&scheduled)
++	if !accepts(latest, pqTx) || !accepts(latest, ecTx) {
++		t.Error("transition LatestSigner must accept both types")
++	}
++	// Without the fork nothing changes.
++	if accepts(MakeSigner(params.MergedTestChainConfig, big.NewInt(1), 0), pqTx) {
++		t.Error("non-post-quantum chain accepted a post-quantum transaction")
++	}
++	// Signers compare by accepted types.
++	if NewPostQuantumSigner(pqTestChainID).Equal(NewPragueSigner(pqTestChainID)) ||
++		!NewPostQuantumSigner(pqTestChainID).Equal(NewPostQuantumSigner(pqTestChainID)) {
++		t.Error("signer equality is wrong")
++	}
++}
++
++func TestPQReceiptEncoding(t *testing.T) {
++	r := &Receipt{Type: PQTxType, Status: ReceiptStatusSuccessful, CumulativeGasUsed: 87212, Logs: []*Log{}}
++	enc, err := r.MarshalBinary()
++	if err != nil {
++		t.Fatal(err)
++	}
++	if enc[0] != PQTxType {
++		t.Fatalf("receipt envelope byte %#x", enc[0])
++	}
++	var dec Receipt
++	if err := dec.UnmarshalBinary(enc); err != nil {
++		t.Fatal(err)
++	}
++	if dec.Type != PQTxType || dec.CumulativeGasUsed != 87212 || dec.Status != ReceiptStatusSuccessful {
++		t.Fatalf("receipt round trip: %+v", dec)
++	}
++	// DeriveSha encoding (used for the receipts root) must include the body.
++	var buf bytes.Buffer
++	Receipts{r}.EncodeIndex(0, &buf)
++	if !bytes.Equal(buf.Bytes(), enc) {
++		t.Fatal("EncodeIndex differs from MarshalBinary")
++	}
++}
++
++func BenchmarkPQSender(b *testing.B) {
++	key, _ := pqsig.GenerateKey()
++	tx := pqTestTx(b, key, 0)
++	signer := NewPostQuantumSigner(pqTestChainID)
++	for b.Loop() {
++		if _, err := signer.Sender(tx); err != nil {
++			b.Fatal(err)
++		}
++	}
++}
+diff -ruN a/core/vm/contracts.go b/core/vm/contracts.go
+--- a/core/vm/contracts.go	2026-12-04 09:28:58
++++ b/core/vm/contracts.go	2026-12-05 13:56:30
+@@ -214,6 +214,8 @@
+ // precompile result cache, forks reusing a set share its cache entries.
+ func activePrecompiledContracts(rules params.Rules) *PrecompiledContracts {
+ 	switch {
++	case rules.IsPostQuantum && rules.IsOsaka:
++		return &PrecompiledContractsKsarovarPQ
+ 	case rules.IsBogota:
+ 		return &PrecompiledContractsOsaka
+ 	case rules.IsOsaka:
+@@ -241,6 +243,8 @@
+ // ActivePrecompiles returns the precompile addresses enabled with the current configuration.
+ func ActivePrecompiles(rules params.Rules) []common.Address {
+ 	switch {
++	case rules.IsPostQuantum && rules.IsOsaka:
++		return PrecompiledAddressesKsarovarPQ
+ 	case rules.IsBogota:
+ 		return PrecompiledAddressesOsaka
+ 	case rules.IsOsaka:
+diff -ruN a/core/vm/contracts_ksarovar.go b/core/vm/contracts_ksarovar.go
+--- a/core/vm/contracts_ksarovar.go	1970-01-01 05:30:00
++++ b/core/vm/contracts_ksarovar.go	2026-12-05 13:56:22
+@@ -0,0 +1,94 @@
++// Copyright 2026 The Ksarovar Authors
++// This file is part of the Ksarovar fork of the go-ethereum library.
++//
++// The go-ethereum library is free software: you can redistribute it and/or modify
++// it under the terms of the GNU Lesser General Public License as published by
++// the Free Software Foundation, either version 3 of the License, or
++// (at your option) any later version.
++
++package vm
++
++import (
++	"crypto/mldsa"
++	"maps"
++
++	"github.com/ethereum/go-ethereum/common"
++	"github.com/ethereum/go-ethereum/params"
++)
++
++// Ksarovar post-quantum fork: ML-DSA verification precompiles.
++//
++// The interface follows the EIP-8355 draft (2026-07-30) exactly, so contracts
++// written against it stay compatible if Ethereum adopts it:
++//
++//	address 0x12 VERIFY_MLDSA44, 0x13 VERIFY_MLDSA65, 0x14 VERIFY_MLDSA87
++//	input   pubkey (PK_LEN) ++ signature (SIG_LEN) ++ message (rest, may be empty)
++//	output  always 32 bytes: 0x00..01 valid, 0x00..00 invalid/malformed/short
++//	gas     BASE + 6 * ceil(max(0, len - PK_LEN - SIG_LEN) / 32)
++//	context always the empty FIPS 204 context string
++//
++// The precompile never returns an error, so a call never reverts because of a
++// bad signature or bad input; only running out of gas ends it abnormally.
++//
++// Transaction signatures use the context string "ksarovar/tx/v1" (see
++// crypto/pqsig), so a transaction signature never verifies here and a message
++// signed for a contract can never be replayed as a transaction.
++var (
++	mldsa44VerifyAddress = common.BytesToAddress([]byte{0x12})
++	mldsa65VerifyAddress = common.BytesToAddress([]byte{0x13})
++	mldsa87VerifyAddress = common.BytesToAddress([]byte{0x14})
++
++	// PrecompiledContractsKsarovarPQ is the Osaka set plus the three ML-DSA
++	// verifiers. It is active when the post-quantum fork is.
++	PrecompiledContractsKsarovarPQ = func() PrecompiledContracts {
++		pc := maps.Clone(PrecompiledContractsOsaka)
++		pc[mldsa44VerifyAddress] = &mldsaVerify{params: mldsa.MLDSA44(), baseGas: params.MLDSA44VerifyBaseGas, name: "VERIFY_MLDSA44"}
++		pc[mldsa65VerifyAddress] = &mldsaVerify{params: mldsa.MLDSA65(), baseGas: params.MLDSA65VerifyBaseGas, name: "VERIFY_MLDSA65"}
++		pc[mldsa87VerifyAddress] = &mldsaVerify{params: mldsa.MLDSA87(), baseGas: params.MLDSA87VerifyBaseGas, name: "VERIFY_MLDSA87"}
++		return pc
++	}()
++
++	PrecompiledAddressesKsarovarPQ = func() []common.Address {
++		addrs := make([]common.Address, 0, len(PrecompiledContractsKsarovarPQ))
++		for k := range PrecompiledContractsKsarovarPQ {
++			addrs = append(addrs, k)
++		}
++		return addrs
++	}()
++)
++
++type mldsaVerify struct {
++	params  mldsa.Parameters
++	baseGas uint64
++	name    string
++}
++
++func (c *mldsaVerify) fixedLen() int {
++	return c.params.PublicKeySize() + c.params.SignatureSize()
++}
++
++// RequiredGas returns BASE + 6 per (rounded-up) 32-byte word of message.
++func (c *mldsaVerify) RequiredGas(input []byte) uint64 {
++	msgLen := len(input) - c.fixedLen()
++	if msgLen <= 0 {
++		return c.baseGas
++	}
++	return c.baseGas + params.MLDSAVerifyPerWordGas*toWordSize(uint64(msgLen))
++}
++
++func (c *mldsaVerify) Run(input []byte) ([]byte, error) {
++	pkLen, fixed := c.params.PublicKeySize(), c.fixedLen()
++	if len(input) < fixed {
++		return make([]byte, 32), nil
++	}
++	pk, err := mldsa.NewPublicKey(c.params, input[:pkLen])
++	if err != nil {
++		return make([]byte, 32), nil
++	}
++	if err := mldsa.Verify(pk, input[fixed:], input[pkLen:fixed], nil); err != nil {
++		return make([]byte, 32), nil
++	}
++	return common.LeftPadBytes([]byte{1}, 32), nil
++}
++
++func (c *mldsaVerify) Name() string { return c.name }
+diff -ruN a/core/vm/contracts_ksarovar_test.go b/core/vm/contracts_ksarovar_test.go
+--- a/core/vm/contracts_ksarovar_test.go	1970-01-01 05:30:00
++++ b/core/vm/contracts_ksarovar_test.go	2026-12-05 14:11:53
+@@ -0,0 +1,246 @@
++// Copyright 2026 The Ksarovar Authors
++// This file is part of the Ksarovar fork of the go-ethereum library.
++
++package vm
++
++import (
++	"bytes"
++	"crypto/mldsa"
++	"math/big"
++	"slices"
++	"testing"
++
++	"github.com/ethereum/go-ethereum/common"
++	"github.com/ethereum/go-ethereum/core/state"
++	"github.com/ethereum/go-ethereum/core/tracing"
++	"github.com/ethereum/go-ethereum/core/types"
++	"github.com/ethereum/go-ethereum/params"
++	"github.com/holiman/uint256"
++)
++
++var (
++	pqValid   = common.LeftPadBytes([]byte{1}, 32)
++	pqInvalid = make([]byte, 32)
++)
++
++type mldsaCase struct {
++	addr    common.Address
++	params  mldsa.Parameters
++	baseGas uint64
++}
++
++var mldsaCases = []mldsaCase{
++	{mldsa44VerifyAddress, mldsa.MLDSA44(), params.MLDSA44VerifyBaseGas},
++	{mldsa65VerifyAddress, mldsa.MLDSA65(), params.MLDSA65VerifyBaseGas},
++	{mldsa87VerifyAddress, mldsa.MLDSA87(), params.MLDSA87VerifyBaseGas},
++}
++
++func pqInput(t testing.TB, p mldsa.Parameters, msg []byte, ctx string) ([]byte, *mldsa.PrivateKey) {
++	t.Helper()
++	sk, err := mldsa.GenerateKey(p)
++	if err != nil {
++		t.Fatal(err)
++	}
++	sig, err := sk.Sign(nil, msg, &mldsa.Options{Context: ctx})
++	if err != nil {
++		t.Fatal(err)
++	}
++	return slices.Concat(sk.PublicKey().Bytes(), sig, msg), sk
++}
++
++func TestMLDSAPrecompileAddresses(t *testing.T) {
++	if mldsa44VerifyAddress != common.HexToAddress("0x12") ||
++		mldsa65VerifyAddress != common.HexToAddress("0x13") ||
++		mldsa87VerifyAddress != common.HexToAddress("0x14") {
++		t.Fatal("addresses differ from EIP-8355")
++	}
++	pq := params.Rules{IsMerge: true, IsShanghai: true, IsCancun: true, IsPrague: true, IsOsaka: true, IsPostQuantum: true}
++	osaka := pq
++	osaka.IsPostQuantum = false
++
++	active := ActivePrecompiledContracts(pq)
++	for _, c := range mldsaCases {
++		if _, ok := active[c.addr]; !ok {
++			t.Errorf("%x not active after the post-quantum fork", c.addr)
++		}
++		if !slices.Contains(ActivePrecompiles(pq), c.addr) {
++			t.Errorf("%x missing from the warm precompile address list", c.addr)
++		}
++		if _, ok := ActivePrecompiledContracts(osaka)[c.addr]; ok {
++			t.Errorf("%x active without the post-quantum fork", c.addr)
++		}
++		if slices.Contains(ActivePrecompiles(osaka), c.addr) {
++			t.Errorf("%x listed without the post-quantum fork", c.addr)
++		}
++	}
++	// Every Osaka precompile is still there.
++	for addr := range PrecompiledContractsOsaka {
++		if _, ok := active[addr]; !ok {
++			t.Errorf("Osaka precompile %x lost", addr)
++		}
++	}
++	if len(active) != len(PrecompiledContractsOsaka)+3 || len(ActivePrecompiles(pq)) != len(active) {
++		t.Fatalf("unexpected precompile count %d", len(active))
++	}
++}
++
++func TestMLDSAPrecompile(t *testing.T) {
++	msg := []byte("ksarovar contract message, longer than one 32-byte word........")
++	for _, c := range mldsaCases {
++		t.Run(c.params.String(), func(t *testing.T) {
++			p := PrecompiledContractsKsarovarPQ[c.addr]
++			input, sk := pqInput(t, c.params, msg, "")
++			fixed := c.params.PublicKeySize() + c.params.SignatureSize()
++
++			check := func(name string, in, want []byte) {
++				t.Helper()
++				gas := p.RequiredGas(in)
++				out, remaining, err := RunPrecompiledContract(nil, p, common.Address{}, in, NewGasBudget(gas, 0), nil, params.Rules{}, nil)
++				if err != nil {
++					t.Fatalf("%s: precompile returned error %v (must never revert)", name, err)
++				}
++				if remaining.ExecutionGas != 0 {
++					t.Fatalf("%s: %d gas left over", name, remaining.ExecutionGas)
++				}
++				if !bytes.Equal(out, want) {
++					t.Fatalf("%s: output %x, want %x", name, out, want)
++				}
++			}
++			check("valid", input, pqValid)
++
++			flip := func(i int) []byte { c := bytes.Clone(input); c[i] ^= 1; return c }
++			check("tampered public key", flip(5), pqInvalid)
++			check("tampered signature", flip(c.params.PublicKeySize()+5), pqInvalid)
++			check("tampered message", flip(len(input)-1), pqInvalid)
++			check("extra message byte", append(bytes.Clone(input), 0), pqInvalid)
++			check("empty input", nil, pqInvalid)
++			check("one byte short", input[:fixed-1], pqInvalid)
++			check("zero signature", slices.Concat(input[:c.params.PublicKeySize()], make([]byte, c.params.SignatureSize()), msg), pqInvalid)
++
++			// The empty message is allowed by FIPS 204 and EIP-8355.
++			empty, _ := pqInput(t, c.params, nil, "")
++			if len(empty) != fixed {
++				t.Fatal("unexpected empty-message input length")
++			}
++			check("valid, empty message", empty, pqValid)
++
++			// A signature with a non-empty context (e.g. a transaction
++			// signature, context "ksarovar/tx/v1") never verifies here.
++			ctxSig, _ := sk.Sign(nil, msg, &mldsa.Options{Context: "ksarovar/tx/v1"})
++			check("non-empty context", slices.Concat(sk.PublicKey().Bytes(), ctxSig, msg), pqInvalid)
++
++			// Out of gas.
++			if _, _, err := RunPrecompiledContract(nil, p, common.Address{}, input, NewGasBudget(p.RequiredGas(input)-1, 0), nil, params.Rules{}, nil); err != ErrOutOfGas {
++				t.Fatalf("expected out of gas, got %v", err)
++			}
++		})
++	}
++}
++
++func TestMLDSAPrecompileGas(t *testing.T) {
++	for _, c := range mldsaCases {
++		p := PrecompiledContractsKsarovarPQ[c.addr]
++		fixed := c.params.PublicKeySize() + c.params.SignatureSize()
++		for _, tc := range []struct {
++			msgLen int
++			want   uint64
++		}{
++			{-fixed, c.baseGas}, // empty input
++			{-1, c.baseGas},     // short input: charged BASE, then fails
++			{0, c.baseGas},
++			{1, c.baseGas + 6},
++			{32, c.baseGas + 6},
++			{33, c.baseGas + 12},
++			{1024, c.baseGas + 6*32},
++		} {
++			in := make([]byte, fixed+tc.msgLen)
++			if got := p.RequiredGas(in); got != tc.want {
++				t.Errorf("%s msg %d: gas %d, want %d", c.params, tc.msgLen, got, tc.want)
++			}
++		}
++		// Never cheaper than the EIP-8355 draft.
++		if draft := map[string]uint64{"ML-DSA-44": 6500, "ML-DSA-65": 9000, "ML-DSA-87": 13500}[c.params.String()]; c.baseGas < draft {
++			t.Errorf("%s base gas %d below the EIP-8355 draft %d", c.params, c.baseGas, draft)
++		}
++	}
++}
++
++// TestMLDSAPrecompileFromEVM runs a contract that forwards its calldata to
++// VERIFY_MLDSA44 with STATICCALL and returns the result word, as a Solidity
++// verifier would, on a chain with and without the post-quantum fork.
++func TestMLDSAPrecompileFromEVM(t *testing.T) {
++	// CALLDATACOPY(0, 0, CALLDATASIZE)
++	// STATICCALL(GAS, 0x12, 0, CALLDATASIZE, 0, 32); POP
++	// MSTORE(32, RETURNDATASIZE)
++	// RETURN(0, 64)  ->  result word ++ returndatasize
++	code := common.FromHex("365f5f3760205f365f60125afa503d60205260405ff3")
++	zero := uint64(0)
++	pqConfig := *params.MergedTestChainConfig
++	pqConfig.PostQuantumTime = &zero
++
++	run := func(config *params.ChainConfig, input []byte) []byte {
++		t.Helper()
++		self := common.BytesToAddress([]byte("verifier"))
++		statedb, _ := state.New(types.EmptyRootHash, state.NewDatabaseForTesting())
++		statedb.CreateAccount(self)
++		statedb.SetCode(self, code, tracing.CodeChangeUnspecified)
++		ctx := BlockContext{
++			CanTransfer: func(StateDB, common.Address, *uint256.Int) bool { return true },
++			Transfer:    func(StateDB, common.Address, common.Address, *uint256.Int, *params.Rules) {},
++			BlockNumber: big.NewInt(1),
++			Time:        1,
++			Random:      &common.Hash{},
++		}
++		evm := NewEVM(ctx, statedb, config, Config{})
++		ret, _, err := evm.Call(common.Address{0xca}, self, input, NewGasBudget(1_000_000, 0), new(uint256.Int))
++		if err != nil {
++			t.Fatalf("call failed: %v", err)
++		}
++		return ret
++	}
++	msg := []byte("pay 10 KSR to alice")
++	input, _ := pqInput(t, mldsa.MLDSA44(), msg, "")
++	word32 := common.LeftPadBytes([]byte{32}, 32)
++
++	out := run(&pqConfig, input)
++	if !bytes.Equal(out[:32], pqValid) || !bytes.Equal(out[32:], word32) {
++		t.Fatalf("valid signature: got %x", out)
++	}
++	bad := bytes.Clone(input)
++	bad[len(bad)-1] ^= 1
++	out = run(&pqConfig, bad)
++	if !bytes.Equal(out[:32], pqInvalid) || !bytes.Equal(out[32:], word32) {
++		t.Fatalf("tampered message: got %x", out)
++	}
++	// Without the fork 0x12 is an empty account: the call succeeds but
++	// returns no data, so memory is not overwritten. A caller must check
++	// RETURNDATASIZE == 32 to tell "precompile absent" from a result
++	// (EIP-8355 rationale); here it is 0.
++	out = run(params.MergedTestChainConfig, input)
++	if !bytes.Equal(out[32:], make([]byte, 32)) || !bytes.Equal(out[:32], input[:32]) {
++		t.Fatalf("no fork: got %x", out)
++	}
++}
++
++func BenchmarkMLDSAPrecompile(b *testing.B) {
++	for _, c := range mldsaCases {
++		b.Run(c.params.String(), func(b *testing.B) {
++			input, _ := pqInput(b, c.params, make([]byte, 32), "")
++			p := PrecompiledContractsKsarovarPQ[c.addr]
++			for b.Loop() {
++				out, _ := p.Run(input)
++				if out[31] != 1 {
++					b.Fatal("verification failed")
++				}
++			}
++		})
++	}
++}
++
++func BenchmarkEcrecoverRun(b *testing.B) {
++	input := common.FromHex("38d18acb67d25c8bb9942764b62f18e17054f66a817bd4295423adf9ed98873e000000000000000000000000000000000000000000000000000000000000001b38d18acb67d25c8bb9942764b62f18e17054f66a817bd4295423adf9ed98873e789d1dd423d25f0772d2748d60f7e4b81bb14d086eba8e8e8efb6dcff8a4ae02")
++	p := &ecrecover{}
++	for b.Loop() {
++		p.Run(input)
++	}
++}
+diff -ruN a/crypto/pqsig/pqsig.go b/crypto/pqsig/pqsig.go
+--- a/crypto/pqsig/pqsig.go	1970-01-01 05:30:00
++++ b/crypto/pqsig/pqsig.go	2026-12-05 13:52:59
+@@ -0,0 +1,125 @@
++// Copyright 2026 The Ksarovar Authors
++// This file is part of the Ksarovar fork of the go-ethereum library.
++//
++// The go-ethereum library is free software: you can redistribute it and/or modify
++// it under the terms of the GNU Lesser General Public License as published by
++// the Free Software Foundation, either version 3 of the License, or
++// (at your option) any later version.
++
++// Package pqsig implements the post-quantum account signature scheme of the
++// Ksarovar network: ML-DSA-44 as specified in NIST FIPS 204.
++//
++// The lattice arithmetic is provided by the Go standard library (crypto/mldsa).
++// This package only fixes the parameter set, the encodings, the FIPS 204
++// context string used for transaction signatures, and the address derivation.
++//
++//	private key:  32-byte FIPS 204 seed (ξ); the expanded key is derived from it
++//	public key:   1312 bytes, FIPS 204 pkEncode(ρ, t1)
++//	signature:    2420 bytes, FIPS 204 sigEncode
++//	address:      keccak256(publicKey)[12:]
++package pqsig
++
++import (
++	"crypto/mldsa"
++	"errors"
++	"fmt"
++
++	"github.com/ethereum/go-ethereum/common"
++	"github.com/ethereum/go-ethereum/crypto"
++)
++
++const (
++	// SeedLength is the length of a private key seed.
++	SeedLength = mldsa.PrivateKeySize // 32
++	// PublicKeyLength is the length of an encoded ML-DSA-44 public key.
++	PublicKeyLength = mldsa.MLDSA44PublicKeySize // 1312
++	// SignatureLength is the length of an encoded ML-DSA-44 signature.
++	SignatureLength = mldsa.MLDSA44SignatureSize // 2420
++
++	// Algorithm is the human-readable name of the scheme.
++	Algorithm = "ML-DSA-44"
++
++	// TxContext is the FIPS 204 context string bound into every transaction
++	// signature. It domain-separates transaction signatures from any other
++	// use of the same key (for example messages verified by the ML-DSA
++	// precompile, which always uses the empty context), so a signature
++	// produced for one purpose can never be replayed as the other.
++	TxContext = "ksarovar/tx/v1"
++)
++
++var (
++	ErrInvalidPublicKey = errors.New("pqsig: invalid ML-DSA-44 public key")
++	ErrInvalidSignature = errors.New("pqsig: invalid ML-DSA-44 signature")
++	ErrInvalidSeed      = errors.New("pqsig: invalid ML-DSA-44 seed")
++)
++
++func params() mldsa.Parameters { return mldsa.MLDSA44() }
++
++// PrivateKey is an ML-DSA-44 private key.
++type PrivateKey struct {
++	sk *mldsa.PrivateKey
++}
++
++// GenerateKey creates a new private key from the operating system's
++// cryptographically secure random source.
++func GenerateKey() (*PrivateKey, error) {
++	sk, err := mldsa.GenerateKey(params())
++	if err != nil {
++		return nil, err
++	}
++	return &PrivateKey{sk: sk}, nil
++}
++
++// NewKeyFromSeed reconstructs a private key from its 32-byte seed.
++func NewKeyFromSeed(seed []byte) (*PrivateKey, error) {
++	if len(seed) != SeedLength {
++		return nil, fmt.Errorf("%w: length %d, want %d", ErrInvalidSeed, len(seed), SeedLength)
++	}
++	sk, err := mldsa.NewPrivateKey(params(), seed)
++	if err != nil {
++		return nil, fmt.Errorf("%w: %v", ErrInvalidSeed, err)
++	}
++	return &PrivateKey{sk: sk}, nil
++}
++
++// Seed returns the 32-byte seed from which the key can be reconstructed. It is
++// the only secret that needs to be stored.
++func (k *PrivateKey) Seed() []byte { return k.sk.Bytes() }
++
++// PublicKey returns the encoded public key.
++func (k *PrivateKey) PublicKey() []byte { return k.sk.PublicKey().Bytes() }
++
++// Address returns the account address controlled by the key.
++func (k *PrivateKey) Address() common.Address { return PubkeyToAddress(k.PublicKey()) }
++
++// Sign signs msg under the given FIPS 204 context string. Signing is hedged
++// (randomised), as FIPS 204 recommends, so two signatures of the same message
++// differ; both verify.
++func (k *PrivateKey) Sign(msg []byte, context string) ([]byte, error) {
++	return k.sk.Sign(nil, msg, &mldsa.Options{Context: context})
++}
++
++// PubkeyToAddress derives the account address of an encoded public key. It
++// does not validate the key; Verify does.
++func PubkeyToAddress(pub []byte) common.Address {
++	return common.BytesToAddress(crypto.Keccak256(pub)[12:])
++}
++
++// Verify checks sig over msg under the given context string. It returns nil
++// only for a valid signature by a well-formed public key.
++func Verify(pub, msg, sig []byte, context string) error {
++	if len(pub) != PublicKeyLength {
++		return fmt.Errorf("%w: length %d, want %d", ErrInvalidPublicKey, len(pub), PublicKeyLength)
++	}
++	if len(sig) != SignatureLength {
++		return fmt.Errorf("%w: length %d, want %d", ErrInvalidSignature, len(sig), SignatureLength)
++	}
++	pk, err := mldsa.NewPublicKey(params(), pub)
++	if err != nil {
++		return fmt.Errorf("%w: %v", ErrInvalidPublicKey, err)
++	}
++	if err := mldsa.Verify(pk, msg, sig, &mldsa.Options{Context: context}); err != nil {
++		return ErrInvalidSignature
++	}
++	return nil
++}
+diff -ruN a/crypto/pqsig/pqsig_test.go b/crypto/pqsig/pqsig_test.go
+--- a/crypto/pqsig/pqsig_test.go	1970-01-01 05:30:00
++++ b/crypto/pqsig/pqsig_test.go	2026-12-05 14:07:04
+@@ -0,0 +1,147 @@
++// Copyright 2026 The Ksarovar Authors
++// This file is part of the Ksarovar fork of the go-ethereum library.
++
++package pqsig
++
++import (
++	"bytes"
++	"errors"
++	"testing"
++
++	"github.com/ethereum/go-ethereum/common"
++	"github.com/ethereum/go-ethereum/crypto"
++)
++
++func mustKey(t *testing.T) *PrivateKey {
++	t.Helper()
++	k, err := GenerateKey()
++	if err != nil {
++		t.Fatal(err)
++	}
++	return k
++}
++
++func TestSizes(t *testing.T) {
++	// FIPS 204 ML-DSA-44 sizes.
++	if SeedLength != 32 || PublicKeyLength != 1312 || SignatureLength != 2420 {
++		t.Fatal("unexpected ML-DSA-44 size constants")
++	}
++	k := mustKey(t)
++	if n := len(k.Seed()); n != SeedLength {
++		t.Fatalf("seed length %d", n)
++	}
++	if n := len(k.PublicKey()); n != PublicKeyLength {
++		t.Fatalf("public key length %d", n)
++	}
++	sig, err := k.Sign([]byte("m"), TxContext)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if n := len(sig); n != SignatureLength {
++		t.Fatalf("signature length %d", n)
++	}
++}
++
++func TestSignVerify(t *testing.T) {
++	k := mustKey(t)
++	msg := crypto.Keccak256([]byte("ksarovar"))
++	sig, err := k.Sign(msg, TxContext)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err := Verify(k.PublicKey(), msg, sig, TxContext); err != nil {
++		t.Fatalf("valid signature rejected: %v", err)
++	}
++	// Hedged signing: a second signature differs but also verifies.
++	sig2, _ := k.Sign(msg, TxContext)
++	if bytes.Equal(sig, sig2) {
++		t.Error("expected hedged (randomised) signatures to differ")
++	}
++	if err := Verify(k.PublicKey(), msg, sig2, TxContext); err != nil {
++		t.Fatalf("second signature rejected: %v", err)
++	}
++}
++
++func TestVerifyRejects(t *testing.T) {
++	k, other := mustKey(t), mustKey(t)
++	msg := crypto.Keccak256([]byte("ksarovar"))
++	sig, _ := k.Sign(msg, TxContext)
++
++	flip := func(b []byte, i int) []byte { c := bytes.Clone(b); c[i] ^= 1; return c }
++	cases := []struct {
++		name          string
++		pub, msg, sig []byte
++		ctx           string
++		want          error
++	}{
++		{"wrong context (empty, as the precompile uses)", k.PublicKey(), msg, sig, "", ErrInvalidSignature},
++		{"wrong context", k.PublicKey(), msg, sig, "ksarovar/tx/v2", ErrInvalidSignature},
++		{"other key", other.PublicKey(), msg, sig, TxContext, ErrInvalidSignature},
++		{"tampered message", k.PublicKey(), flip(msg, 0), sig, TxContext, ErrInvalidSignature},
++		{"tampered signature start", k.PublicKey(), msg, flip(sig, 0), TxContext, ErrInvalidSignature},
++		{"tampered signature end", k.PublicKey(), msg, flip(sig, len(sig)-1), TxContext, ErrInvalidSignature},
++		{"tampered public key", flip(k.PublicKey(), 100), msg, sig, TxContext, ErrInvalidSignature},
++		{"short signature", k.PublicKey(), msg, sig[:len(sig)-1], TxContext, ErrInvalidSignature},
++		{"long signature", k.PublicKey(), msg, append(bytes.Clone(sig), 0), TxContext, ErrInvalidSignature},
++		{"short public key", k.PublicKey()[:100], msg, sig, TxContext, ErrInvalidPublicKey},
++		{"empty", nil, msg, nil, TxContext, ErrInvalidPublicKey},
++		{"zero signature", k.PublicKey(), msg, make([]byte, SignatureLength), TxContext, ErrInvalidSignature},
++	}
++	for _, tc := range cases {
++		err := Verify(tc.pub, tc.msg, tc.sig, tc.ctx)
++		if !errors.Is(err, tc.want) {
++			t.Errorf("%s: got %v, want %v", tc.name, err, tc.want)
++		}
++	}
++}
++
++func TestSeedRoundTrip(t *testing.T) {
++	k := mustKey(t)
++	k2, err := NewKeyFromSeed(k.Seed())
++	if err != nil {
++		t.Fatal(err)
++	}
++	if !bytes.Equal(k.PublicKey(), k2.PublicKey()) || k.Address() != k2.Address() {
++		t.Fatal("key reconstructed from seed differs")
++	}
++	if _, err := NewKeyFromSeed(make([]byte, 31)); !errors.Is(err, ErrInvalidSeed) {
++		t.Fatalf("short seed: got %v", err)
++	}
++	// A fixed seed always yields the same key (FIPS 204 ML-DSA.KeyGen_internal).
++	seed := bytes.Repeat([]byte{7}, 32)
++	a, _ := NewKeyFromSeed(seed)
++	b, _ := NewKeyFromSeed(seed)
++	if a.Address() != b.Address() {
++		t.Fatal("key generation from seed is not deterministic")
++	}
++}
++
++func TestAddress(t *testing.T) {
++	k := mustKey(t)
++	want := common.BytesToAddress(crypto.Keccak256(k.PublicKey())[12:])
++	if k.Address() != want || PubkeyToAddress(k.PublicKey()) != want {
++		t.Fatal("address is not keccak256(publicKey)[12:]")
++	}
++}
++
++func BenchmarkVerify(b *testing.B) {
++	k, _ := GenerateKey()
++	msg := crypto.Keccak256([]byte("bench"))
++	sig, _ := k.Sign(msg, TxContext)
++	pub := k.PublicKey()
++	for b.Loop() {
++		if err := Verify(pub, msg, sig, TxContext); err != nil {
++			b.Fatal(err)
++		}
++	}
++}
++
++func BenchmarkSign(b *testing.B) {
++	k, _ := GenerateKey()
++	msg := crypto.Keccak256([]byte("bench"))
++	for b.Loop() {
++		if _, err := k.Sign(msg, TxContext); err != nil {
++			b.Fatal(err)
++		}
++	}
++}
+diff -ruN a/eth/gasestimator/gasestimator.go b/eth/gasestimator/gasestimator.go
+--- a/eth/gasestimator/gasestimator.go	2026-12-04 09:28:58
++++ b/eth/gasestimator/gasestimator.go	2026-12-05 14:35:53
+@@ -124,7 +124,14 @@
+ 	// tx field combos that bump the price up (e.g. unused access list items).
+ 	if len(call.Data) == 0 {
+ 		if call.To != nil && opts.State.GetCodeSize(*call.To) == 0 {
+-			failed, result, err := execute(ctx, call, opts, params.TxGas)
++			trialGas := params.TxGas
++			// Ksarovar: after the post-quantum fork every transaction also pays
++			// the fixed ML-DSA-44 authentication gas, so a plain transfer needs
++			// more than 21000 to run at all.
++			if opts.Config.IsPostQuantum(opts.Header.Number, opts.Header.Time) {
++				trialGas += params.PQTxAuthGas
++			}
++			failed, result, err := execute(ctx, call, opts, trialGas)
+ 			if !failed && err == nil {
+ 				return result.UsedGas, nil, nil
+ 			}
+diff -ruN a/eth/gasestimator/gasestimator_ksarovar_test.go b/eth/gasestimator/gasestimator_ksarovar_test.go
+--- a/eth/gasestimator/gasestimator_ksarovar_test.go	1970-01-01 05:30:00
++++ b/eth/gasestimator/gasestimator_ksarovar_test.go	2026-12-05 14:37:38
+@@ -0,0 +1,60 @@
++// Copyright 2026 The Ksarovar Authors
++// This file is part of the Ksarovar fork of the go-ethereum library.
++
++package gasestimator
++
++import (
++	"context"
++	"math/big"
++	"testing"
++
++	"github.com/ethereum/go-ethereum/common"
++	"github.com/ethereum/go-ethereum/consensus/beacon"
++	"github.com/ethereum/go-ethereum/consensus/ethash"
++	"github.com/ethereum/go-ethereum/core"
++	"github.com/ethereum/go-ethereum/core/rawdb"
++	"github.com/ethereum/go-ethereum/core/types"
++	"github.com/ethereum/go-ethereum/params"
++	"github.com/holiman/uint256"
++)
++
++// TestEstimatePlainTransferPostQuantum checks that a plain transfer on a
++// post-quantum chain is estimated exactly (21000 + PQTxAuthGas), as it is
++// exactly 21000 on a classic chain.
++func TestEstimatePlainTransferPostQuantum(t *testing.T) {
++	zero := uint64(0)
++	pq := *params.MergedTestChainConfig
++	pq.PostQuantumTime = &zero
++
++	from, to := common.Address{0x01}, common.Address{0x02}
++	for _, tc := range []struct {
++		name   string
++		config *params.ChainConfig
++		want   uint64
++	}{
++		{"classic", params.MergedTestChainConfig, params.TxGas},
++		{"post-quantum", &pq, params.TxGas + params.PQTxAuthGas},
++	} {
++		gspec := &core.Genesis{
++			Config:     tc.config,
++			Difficulty: common.Big0, // proof-of-stake from genesis, as Ksarovar
++			BaseFee:    big.NewInt(params.InitialBaseFee),
++			Alloc:      types.GenesisAlloc{from: {Balance: big.NewInt(params.Ether)}},
++		}
++		chain, err := core.NewBlockChain(rawdb.NewMemoryDatabase(), gspec, beacon.New(ethash.NewFaker()), core.DefaultConfig().WithStateScheme(rawdb.HashScheme))
++		if err != nil {
++			t.Fatal(err)
++		}
++		statedb, _ := chain.State()
++		opts := &Options{Config: tc.config, Chain: chain, Header: chain.CurrentHeader(), State: statedb, ErrorRatio: 0.015}
++		call := &core.Message{From: from, To: &to, Value: uint256.NewInt(1), GasPrice: new(uint256.Int), GasFeeCap: new(uint256.Int), GasTipCap: new(uint256.Int)}
++		got, _, err := Estimate(context.Background(), call, opts, 30_000_000)
++		chain.Stop()
++		if err != nil {
++			t.Fatalf("%s: %v", tc.name, err)
++		}
++		if got != tc.want {
++			t.Errorf("%s: estimate %d, want %d", tc.name, got, tc.want)
++		}
++	}
++}
+diff -ruN a/go.mod b/go.mod
+--- a/go.mod	2026-12-04 09:28:57
++++ b/go.mod	2026-12-05 14:01:30
+@@ -1,6 +1,6 @@
+ module github.com/ethereum/go-ethereum
+ 
+-go 1.25.0
++go 1.27
+ 
+ require (
+ 	github.com/Azure/azure-sdk-for-go/sdk/storage/azblob v1.2.0
+diff -ruN a/internal/ethapi/api.go b/internal/ethapi/api.go
+--- a/internal/ethapi/api.go	2026-12-04 09:28:58
++++ b/internal/ethapi/api.go	2026-12-05 15:41:47
+@@ -1100,6 +1100,11 @@
+ 	R                   *hexutil.Big                 `json:"r"`
+ 	S                   *hexutil.Big                 `json:"s"`
+ 	YParity             *hexutil.Uint64              `json:"yParity,omitempty"`
++
++	// Ksarovar post-quantum transactions (type 0x10): ML-DSA-44 public key and
++	// signature. V, R and S are zero for this type.
++	PublicKey   hexutil.Bytes `json:"pqPublicKey,omitempty"`
++	PQSignature hexutil.Bytes `json:"pqSignature,omitempty"`
+ }
+ 
+ // newRPCTransaction returns a transaction that will serialize to the RPC
+@@ -1194,6 +1199,20 @@
+ 			result.GasPrice = (*hexutil.Big)(tx.GasFeeCap())
+ 		}
+ 		result.AuthorizationList = tx.SetCodeAuthorizations()
++
++	case types.PQTxType:
++		al := tx.AccessList()
++		result.Accesses = &al
++		result.ChainID = (*hexutil.Big)(tx.ChainId())
++		result.GasFeeCap = (*hexutil.Big)(tx.GasFeeCap())
++		result.GasTipCap = (*hexutil.Big)(tx.GasTipCap())
++		if baseFee != nil && blockHash != (common.Hash{}) {
++			result.GasPrice = (*hexutil.Big)(effectiveGasPrice(tx, baseFee))
++		} else {
++			result.GasPrice = (*hexutil.Big)(tx.GasFeeCap())
++		}
++		result.PublicKey = tx.PQPublicKey()
++		result.PQSignature = tx.PQSignature()
+ 	}
+ 	return result
+ }
+diff -ruN a/internal/ethapi/api_ksarovar_test.go b/internal/ethapi/api_ksarovar_test.go
+--- a/internal/ethapi/api_ksarovar_test.go	1970-01-01 05:30:00
++++ b/internal/ethapi/api_ksarovar_test.go	2026-12-05 15:41:47
+@@ -0,0 +1,70 @@
++// Copyright 2026 The Ksarovar Authors
++// This file is part of the Ksarovar fork of the go-ethereum library.
++
++package ethapi
++
++import (
++	"bytes"
++	"encoding/json"
++	"math/big"
++	"testing"
++
++	"github.com/ethereum/go-ethereum/common"
++	"github.com/ethereum/go-ethereum/core/types"
++	"github.com/ethereum/go-ethereum/crypto/pqsig"
++	"github.com/ethereum/go-ethereum/params"
++)
++
++func TestRPCTransactionPostQuantum(t *testing.T) {
++	cfg := params.KsarovarChainConfig
++	key, _ := pqsig.GenerateKey()
++	to := common.Address{0xaa}
++	tx, err := types.SignNewPQTx(key, types.LatestSigner(cfg), &types.PQTx{
++		ChainID: cfg.ChainID, Nonce: 5, GasTipCap: big.NewInt(1), GasFeeCap: big.NewInt(3_000_000_000),
++		Gas: 92712, To: &to, Value: big.NewInt(7), AccessList: types.AccessList{},
++	})
++	if err != nil {
++		t.Fatal(err)
++	}
++	baseFee := big.NewInt(1_000_000_000)
++	rpcTx := newRPCTransaction(tx, common.Hash{1}, 10, 120, 0, baseFee, cfg)
++	if rpcTx.From != key.Address() {
++		t.Fatalf("from %x, want %x", rpcTx.From, key.Address())
++	}
++	if uint64(rpcTx.Type) != types.PQTxType || rpcTx.ChainID.ToInt().Cmp(cfg.ChainID) != 0 {
++		t.Fatal("type or chain id wrong")
++	}
++	if !bytes.Equal(rpcTx.PublicKey, key.PublicKey()) || len(rpcTx.PQSignature) != pqsig.SignatureLength {
++		t.Fatal("public key or signature missing")
++	}
++	// Mined: effective gas price = min(tip + baseFee, feeCap).
++	if rpcTx.GasPrice.ToInt().Cmp(big.NewInt(1_000_000_001)) != 0 {
++		t.Fatalf("gas price %v", rpcTx.GasPrice.ToInt())
++	}
++	js, _ := json.Marshal(rpcTx)
++	var m map[string]any
++	_ = json.Unmarshal(js, &m)
++	for _, f := range []string{"pqPublicKey", "pqSignature", "maxFeePerGas", "maxPriorityFeePerGas", "accessList", "chainId"} {
++		if _, ok := m[f]; !ok {
++			t.Errorf("field %q missing from %s", f, js)
++		}
++	}
++	// A plain "signature" field would be parsed as an ECDSA signature by
++	// ethers.js (and rejected), so the ML-DSA fields carry a "pq" prefix.
++	for _, f := range []string{"signature", "publicKey"} {
++		if _, ok := m[f]; ok {
++			t.Errorf("field %q must not be present (Ethereum libraries interpret it): %s", f, js)
++		}
++	}
++	if _, ok := m["yParity"]; ok {
++		t.Error("yParity must not be present for a post-quantum transaction")
++	}
++	// The JSON decodes back into the same transaction (as ethclient does).
++	var back types.Transaction
++	if err := json.Unmarshal(js, &back); err != nil {
++		t.Fatalf("decode: %v", err)
++	}
++	if back.Hash() != tx.Hash() {
++		t.Fatal("hash differs after JSON round trip")
++	}
++}
+diff -ruN a/internal/version/ksarovar.go b/internal/version/ksarovar.go
+--- a/internal/version/ksarovar.go	2026-12-05 14:33:18
++++ b/internal/version/ksarovar.go	2026-12-04 09:38:58
+@@ -0,0 +1,29 @@
++// Copyright 2026 The Ksarovar Authors
++// This file is part of the Ksarovar fork of the go-ethereum library.
++//
++// The go-ethereum library is free software: you can redistribute it and/or modify
++// it under the terms of the GNU Lesser General Public License as published by
++// the Free Software Foundation, either version 3 of the License, or
++// (at your option) any later version.
++
++package version
++
++import "github.com/ethereum/go-ethereum/version"
++
++// KsarovarWithMeta is the upstream version with the Ksarovar suffix,
++// e.g. "1.17.11-stable-ksr0.1.0".
++var KsarovarWithMeta = WithMeta + "-ksr" + version.KsarovarVersion
++
++// KsarovarWithCommit returns the client version advertised by Ksarovar nodes
++// (devp2p hello, web3_clientVersion): upstream base, Ksarovar version, and the
++// VCS commit when the build has one.
++func KsarovarWithCommit(gitCommit, gitDate string) string {
++	vsn := KsarovarWithMeta
++	if len(gitCommit) >= 8 {
++		vsn += "-" + gitCommit[:8]
++	}
++	if (version.Meta != "stable") && (gitDate != "") {
++		vsn += "-" + gitDate
++	}
++	return vsn
++}
+diff -ruN a/node/defaults.go b/node/defaults.go
+--- a/node/defaults.go	2026-12-05 14:33:18
++++ b/node/defaults.go	2026-12-04 09:38:39
+@@ -92,19 +92,19 @@
+ 	if home != "" {
+ 		switch runtime.GOOS {
+ 		case "darwin":
+-			return filepath.Join(home, "Library", "Ethereum")
++			return filepath.Join(home, "Library", "Ksarovar")
+ 		case "windows":
+ 			// We used to put everything in %HOME%\AppData\Roaming, but this caused
+ 			// problems with non-typical setups. If this fallback location exists and
+ 			// is non-empty, use it, otherwise DTRT and check %LOCALAPPDATA%.
+-			fallback := filepath.Join(home, "AppData", "Roaming", "Ethereum")
++			fallback := filepath.Join(home, "AppData", "Roaming", "Ksarovar")
+ 			appdata := windowsAppData()
+ 			if appdata == "" || common.IsNonEmptyDir(fallback) {
+ 				return fallback
+ 			}
+-			return filepath.Join(appdata, "Ethereum")
++			return filepath.Join(appdata, "Ksarovar")
+ 		default:
+-			return filepath.Join(home, ".ethereum")
++			return filepath.Join(home, ".ksarovar")
+ 		}
+ 	}
+ 	// As we cannot guess a stable location, return empty and handle later
+diff -ruN a/params/chainspecs/ksarovar.json b/params/chainspecs/ksarovar.json
+--- a/params/chainspecs/ksarovar.json	2026-12-05 14:33:18
++++ b/params/chainspecs/ksarovar.json	2026-12-05 13:53:43
+@@ -0,0 +1,34 @@
++{
++  "chainName": "ksarovar",
++  "chainId": 8897,
++  "homesteadBlock": 0,
++  "eip150Block": 0,
++  "eip155Block": 0,
++  "eip158Block": 0,
++  "byzantiumBlock": 0,
++  "constantinopleBlock": 0,
++  "petersburgBlock": 0,
++  "istanbulBlock": 0,
++  "berlinBlock": 0,
++  "londonBlock": 0,
++  "terminalTotalDifficulty": 0,
++  "mergeNetsplitBlock": 0,
++  "shanghaiTime": 0,
++  "cancunTime": 0,
++  "pragueTime": 0,
++  "osakaTime": 0,
++  "postQuantumTime": 0,
++  "blobSchedule": {
++    "cancun": {
++      "target": 3,
++      "max": 6,
++      "baseFeeUpdateFraction": 3338477
++    },
++    "prague": {
++      "target": 6,
++      "max": 9,
++      "baseFeeUpdateFraction": 5007716
++    }
++  },
++  "depositContractAddress": "0x00000000219ab540356cBB839Cbe05303d7705Fa"
++}
+diff -ruN a/params/config.go b/params/config.go
+--- a/params/config.go	2026-12-05 14:33:18
++++ b/params/config.go	2026-12-05 13:53:22
+@@ -340,6 +340,12 @@
+ 
+ 	PBTTime *uint64 `json:"binaryTrieTime,omitempty"` // EIP-8297 partitioned binary tree switch time (nil = no fork, 0 = already on the tree)
+ 
++	// PostQuantumTime is the Ksarovar post-quantum switch time (nil = no fork,
++	// 0 = from genesis). From this time on, only ML-DSA-44 signed transactions
++	// (types.PQTxType) are valid, secp256k1 transactions are rejected, and the
++	// ML-DSA verification precompiles are active. See config_ksarovar.go.
++	PostQuantumTime *uint64 `json:"postQuantumTime,omitempty"`
++
+ 	// TerminalTotalDifficulty is the amount of total difficulty reached by
+ 	// the network that triggers the consensus upgrade.
+ 	TerminalTotalDifficulty *big.Int `json:"terminalTotalDifficulty,omitempty"`
+@@ -474,6 +480,9 @@
+ 	if c.PBTTime != nil {
+ 		result += fmt.Sprintf(", PBTTime: %v", *c.PBTTime)
+ 	}
++	if c.PostQuantumTime != nil {
++		result += fmt.Sprintf(", PostQuantumTime: %v", *c.PostQuantumTime)
++	}
+ 	result += "}"
+ 	return result
+ }
+@@ -493,6 +502,9 @@
+ 		banner += "Consensus: Beacon (proof-of-stake), merged from Ethash (proof-of-work)\n"
+ 	case c.Clique != nil:
+ 		banner += "Consensus: Beacon (proof-of-stake), merged from Clique (proof-of-authority)\n"
++	case c.TerminalTotalDifficulty != nil && c.TerminalTotalDifficulty.Sign() == 0:
++		// Ksarovar fork: networks that are proof-of-stake from genesis.
++		banner += "Consensus: Beacon (proof-of-stake from genesis)\n"
+ 	default:
+ 		banner += "Consensus: unknown\n"
+ 	}
+@@ -572,6 +584,9 @@
+ 	if c.PBTTime != nil {
+ 		banner += fmt.Sprintf(" - PBT:                         @%-10v\n", *c.PBTTime)
+ 	}
++	if c.PostQuantumTime != nil {
++		banner += fmt.Sprintf(" - Post-quantum (ML-DSA-44):    @%-10v\n", *c.PostQuantumTime)
++	}
+ 	banner += fmt.Sprintf("\nAll fork specifications can be found at https://ethereum.github.io/execution-specs/src/ethereum/forks/\n")
+ 	return banner
+ }
+@@ -771,6 +786,12 @@
+ 	return c.IsLondon(num) && isTimestampForked(c.BogotaTime, time)
+ }
+ 
++// IsPostQuantum returns whether time is either equal to the Ksarovar
++// post-quantum fork time or greater.
++func (c *ChainConfig) IsPostQuantum(num *big.Int, time uint64) bool {
++	return c.IsLondon(num) && isTimestampForked(c.PostQuantumTime, time)
++}
++
+ // IsPBT returns whether time is either equal to the EIP-8297 partitioned binary
+ // tree fork time or greater.
+ func (c *ChainConfig) IsPBT(num *big.Int, time uint64) bool {
+@@ -1025,6 +1046,9 @@
+ 	if isForkTimestampIncompatible(c.BogotaTime, newcfg.BogotaTime, headTimestamp) {
+ 		return newTimestampCompatError("Bogota fork timestamp", c.BogotaTime, newcfg.BogotaTime)
+ 	}
++	if isForkTimestampIncompatible(c.PostQuantumTime, newcfg.PostQuantumTime, headTimestamp) {
++		return newTimestampCompatError("Post-quantum fork timestamp", c.PostQuantumTime, newcfg.PostQuantumTime)
++	}
+ 	return nil
+ }
+ 
+@@ -1297,6 +1321,7 @@
+ 	IsBerlin, IsLondon                                      bool
+ 	IsMerge, IsShanghai, IsCancun, IsPrague, IsOsaka        bool
+ 	IsAmsterdam, IsBogota                                   bool
++	IsPostQuantum                                           bool // Ksarovar: ML-DSA-44 transactions only
+ }
+ 
+ // Rules ensures c's ChainID is not nil.
+@@ -1323,5 +1348,6 @@
+ 		IsOsaka:          isMerge && c.IsOsaka(num, timestamp),
+ 		IsAmsterdam:      isMerge && c.IsAmsterdam(num, timestamp),
+ 		IsBogota:         isMerge && c.IsBogota(num, timestamp),
++		IsPostQuantum:    isMerge && c.IsPostQuantum(num, timestamp),
+ 	}
+ }
+diff -ruN a/params/config_ksarovar.go b/params/config_ksarovar.go
+--- a/params/config_ksarovar.go	2026-12-05 14:33:18
++++ b/params/config_ksarovar.go	2026-12-05 13:53:43
+@@ -0,0 +1,175 @@
++// Copyright 2026 The Ksarovar Authors
++// This file is part of the Ksarovar fork of the go-ethereum library.
++//
++// The go-ethereum library is free software: you can redistribute it and/or modify
++// it under the terms of the GNU Lesser General Public License as published by
++// the Free Software Foundation, either version 3 of the License, or
++// (at your option) any later version.
++
++package params
++
++import (
++	"errors"
++	"fmt"
++	"math/big"
++)
++
++// Ksarovar network identity.
++//
++// The execution-layer chain rules of the Ksarovar network are embedded in the
++// binary (chainspecs/ksarovar.json). The genesis block itself (timestamp and
++// allocations) is generated per network launch and supplied with `ksarovar init`,
++// because it must match the consensus-layer genesis state byte for byte.
++var (
++	// KsarovarChainConfig contains the chain parameters of the Ksarovar network.
++	KsarovarChainConfig = readChainSpec("chainspecs/ksarovar.json")
++
++	// KsarovarBootnodes are the enode URLs of the Ksarovar execution-layer
++	// bootstrap nodes (discv4). Empty until a public network is launched; local
++	// and private deployments pass --bootnodes explicitly.
++	KsarovarBootnodes = []string{}
++
++	// KsarovarV5Bootnodes are the Ksarovar discv5 bootstrap nodes. They replace
++	// upstream's V5Bootnodes, which point at the Ethereum mainnet DHT.
++	KsarovarV5Bootnodes = []string{}
++)
++
++const (
++	// KsarovarClientName is the client identifier advertised over devp2p and
++	// returned by web3_clientVersion.
++	KsarovarClientName = "ksarovar"
++
++	// KsarovarNetworkName is the user-friendly network name.
++	KsarovarNetworkName = "ksarovar"
++)
++
++func init() {
++	NetworkNames[KsarovarChainConfig.ChainID.String()] = KsarovarNetworkName
++}
++
++// IsKsarovar reports whether the given chain config claims the Ksarovar chain ID.
++func IsKsarovar(c *ChainConfig) bool {
++	return c != nil && c.ChainID != nil && c.ChainID.Cmp(KsarovarChainConfig.ChainID) == 0
++}
++
++// ValidateKsarovarChainConfig checks that a chain config which claims the
++// Ksarovar chain ID uses exactly the consensus-relevant rules built into this
++// binary. It prevents a node from being initialised with a genesis file whose
++// fork schedule, deposit contract or blob schedule silently diverges from the
++// rest of the network.
++func ValidateKsarovarChainConfig(c *ChainConfig) error {
++	if c == nil {
++		return errors.New("ksarovar: missing chain config")
++	}
++	want := KsarovarChainConfig
++	if !IsKsarovar(c) {
++		return fmt.Errorf("ksarovar: chain ID %v does not match Ksarovar chain ID %v", c.ChainID, want.ChainID)
++	}
++	if c.Clique != nil || c.Ethash != nil {
++		return errors.New("ksarovar: legacy consensus engines (clique/ethash) must not be configured; Ksarovar is proof-of-stake from genesis")
++	}
++	if c.TerminalTotalDifficulty == nil || c.TerminalTotalDifficulty.Sign() != 0 {
++		return errors.New("ksarovar: terminalTotalDifficulty must be 0 (proof-of-stake from genesis)")
++	}
++	if c.DepositContractAddress != want.DepositContractAddress {
++		return fmt.Errorf("ksarovar: depositContractAddress %v, want %v", c.DepositContractAddress, want.DepositContractAddress)
++	}
++	blocks := []struct {
++		name      string
++		got, want *big.Int
++	}{
++		{"homesteadBlock", c.HomesteadBlock, want.HomesteadBlock},
++		{"eip150Block", c.EIP150Block, want.EIP150Block},
++		{"eip155Block", c.EIP155Block, want.EIP155Block},
++		{"eip158Block", c.EIP158Block, want.EIP158Block},
++		{"byzantiumBlock", c.ByzantiumBlock, want.ByzantiumBlock},
++		{"constantinopleBlock", c.ConstantinopleBlock, want.ConstantinopleBlock},
++		{"petersburgBlock", c.PetersburgBlock, want.PetersburgBlock},
++		{"istanbulBlock", c.IstanbulBlock, want.IstanbulBlock},
++		{"berlinBlock", c.BerlinBlock, want.BerlinBlock},
++		{"londonBlock", c.LondonBlock, want.LondonBlock},
++		{"mergeNetsplitBlock", c.MergeNetsplitBlock, want.MergeNetsplitBlock},
++	}
++	for _, b := range blocks {
++		if !bigEqual(b.got, b.want) {
++			return fmt.Errorf("ksarovar: %s is %v, want %v", b.name, b.got, b.want)
++		}
++	}
++	times := []struct {
++		name      string
++		got, want *uint64
++	}{
++		{"shanghaiTime", c.ShanghaiTime, want.ShanghaiTime},
++		{"cancunTime", c.CancunTime, want.CancunTime},
++		{"pragueTime", c.PragueTime, want.PragueTime},
++		{"osakaTime", c.OsakaTime, want.OsakaTime},
++		{"bpo1Time", c.BPO1Time, want.BPO1Time},
++		{"bpo2Time", c.BPO2Time, want.BPO2Time},
++		{"bpo3Time", c.BPO3Time, want.BPO3Time},
++		{"bpo4Time", c.BPO4Time, want.BPO4Time},
++		{"bpo5Time", c.BPO5Time, want.BPO5Time},
++		{"amsterdamTime", c.AmsterdamTime, want.AmsterdamTime},
++		{"bogotaTime", c.BogotaTime, want.BogotaTime},
++		{"binaryTrieTime", c.PBTTime, want.PBTTime},
++		{"postQuantumTime", c.PostQuantumTime, want.PostQuantumTime},
++	}
++	for _, t := range times {
++		if !uint64PtrEqual(t.got, t.want) {
++			return fmt.Errorf("ksarovar: %s is %s, want %s", t.name, fmtUint64Ptr(t.got), fmtUint64Ptr(t.want))
++		}
++	}
++	if err := blobScheduleEqual(c.BlobScheduleConfig, want.BlobScheduleConfig); err != nil {
++		return fmt.Errorf("ksarovar: blobSchedule mismatch: %w", err)
++	}
++	return nil
++}
++
++func bigEqual(a, b *big.Int) bool {
++	if a == nil || b == nil {
++		return a == nil && b == nil
++	}
++	return a.Cmp(b) == 0
++}
++
++func uint64PtrEqual(a, b *uint64) bool {
++	if a == nil || b == nil {
++		return a == nil && b == nil
++	}
++	return *a == *b
++}
++
++func fmtUint64Ptr(v *uint64) string {
++	if v == nil {
++		return "unset"
++	}
++	return fmt.Sprintf("%d", *v)
++}
++
++func blobScheduleEqual(a, b *BlobScheduleConfig) error {
++	if a == nil || b == nil {
++		if a == nil && b == nil {
++			return nil
++		}
++		return errors.New("one side has no blobSchedule")
++	}
++	pairs := []struct {
++		name string
++		x, y *BlobConfig
++	}{
++		{"cancun", a.Cancun, b.Cancun}, {"prague", a.Prague, b.Prague},
++		{"bpo1", a.BPO1, b.BPO1}, {"bpo2", a.BPO2, b.BPO2}, {"bpo3", a.BPO3, b.BPO3},
++		{"bpo4", a.BPO4, b.BPO4}, {"bpo5", a.BPO5, b.BPO5},
++	}
++	for _, p := range pairs {
++		if p.x == nil || p.y == nil {
++			if p.x != p.y {
++				return fmt.Errorf("%s entry present on only one side", p.name)
++			}
++			continue
++		}
++		if *p.x != *p.y {
++			return fmt.Errorf("%s: got %+v, want %+v", p.name, *p.x, *p.y)
++		}
++	}
++	return nil
++}
+diff -ruN a/params/config_ksarovar_test.go b/params/config_ksarovar_test.go
+--- a/params/config_ksarovar_test.go	2026-12-05 14:33:18
++++ b/params/config_ksarovar_test.go	2026-12-05 14:17:18
+@@ -0,0 +1,129 @@
++// Copyright 2026 The Ksarovar Authors
++// This file is part of the Ksarovar fork of the go-ethereum library.
++
++package params
++
++import (
++	"math/big"
++	"strings"
++	"testing"
++
++	"github.com/ethereum/go-ethereum/common"
++)
++
++func ksarovarCopy() *ChainConfig {
++	c := *KsarovarChainConfig
++	bs := *KsarovarChainConfig.BlobScheduleConfig
++	c.BlobScheduleConfig = &bs
++	return &c
++}
++
++func TestKsarovarChainConfigBasics(t *testing.T) {
++	c := KsarovarChainConfig
++	if c.ChainID.Uint64() != 8897 {
++		t.Fatalf("chain ID = %v, want 8897", c.ChainID)
++	}
++	if NetworkNames[c.ChainID.String()] != "ksarovar" {
++		t.Fatalf("network name not registered")
++	}
++	if err := c.CheckConfigForkOrder(); err != nil {
++		t.Fatalf("fork order: %v", err)
++	}
++	if c.TerminalTotalDifficulty == nil || c.TerminalTotalDifficulty.Sign() != 0 {
++		t.Fatal("ksarovar must be merged at genesis (TTD 0)")
++	}
++	if c.Clique != nil || c.Ethash != nil {
++		t.Fatal("ksarovar must not configure clique or ethash")
++	}
++	if c.DepositContractAddress == (common.Address{}) {
++		t.Fatal("deposit contract address required for EIP-6110")
++	}
++	// Every fork up to and including Osaka is active at genesis.
++	rules := c.Rules(big.NewInt(0), true, 0)
++	if !rules.IsMerge || !rules.IsShanghai || !rules.IsCancun || !rules.IsPrague || !rules.IsOsaka {
++		t.Fatalf("expected all forks through Osaka active at genesis: %+v", rules)
++	}
++	if rules.IsAmsterdam {
++		t.Fatal("Amsterdam must not be scheduled until it is live on Ethereum mainnet")
++	}
++	// The Ksarovar chain must not collide with the Ethereum networks.
++	for _, other := range []*ChainConfig{MainnetChainConfig, SepoliaChainConfig, HoodiChainConfig} {
++		if other.ChainID.Cmp(c.ChainID) == 0 {
++			t.Fatalf("chain ID collides with %v", other.ChainID)
++		}
++	}
++}
++
++func TestValidateKsarovarChainConfig(t *testing.T) {
++	if err := ValidateKsarovarChainConfig(ksarovarCopy()); err != nil {
++		t.Fatalf("built-in config rejected: %v", err)
++	}
++	one := uint64(1)
++	cases := []struct {
++		name   string
++		mutate func(c *ChainConfig)
++		errSub string
++	}{
++		{"chain id", func(c *ChainConfig) { c.ChainID = big.NewInt(1) }, "chain ID"},
++		{"clique", func(c *ChainConfig) { c.Clique = &CliqueConfig{Period: 5, Epoch: 30000} }, "clique"},
++		{"ethash", func(c *ChainConfig) { c.Ethash = new(EthashConfig) }, "ethash"},
++		{"ttd", func(c *ChainConfig) { c.TerminalTotalDifficulty = big.NewInt(100) }, "terminalTotalDifficulty"},
++		{"deposit", func(c *ChainConfig) { c.DepositContractAddress = common.HexToAddress("0x01") }, "depositContractAddress"},
++		{"london", func(c *ChainConfig) { c.LondonBlock = big.NewInt(5) }, "londonBlock"},
++		{"osaka", func(c *ChainConfig) { c.OsakaTime = &one }, "osakaTime"},
++		{"amsterdam", func(c *ChainConfig) { c.AmsterdamTime = &one }, "amsterdamTime"},
++		{"post-quantum later", func(c *ChainConfig) { c.PostQuantumTime = &one }, "postQuantumTime"},
++		{"post-quantum unset", func(c *ChainConfig) { c.PostQuantumTime = nil }, "postQuantumTime"},
++		{"blobs", func(c *ChainConfig) { c.BlobScheduleConfig.Prague = &BlobConfig{Target: 1, Max: 2, UpdateFraction: 3} }, "blobSchedule"},
++	}
++	for _, tc := range cases {
++		c := ksarovarCopy()
++		tc.mutate(c)
++		err := ValidateKsarovarChainConfig(c)
++		if err == nil || !strings.Contains(err.Error(), tc.errSub) {
++			t.Errorf("%s: got err %v, want containing %q", tc.name, err, tc.errSub)
++		}
++	}
++}
++
++func TestKsarovarPostQuantumFromGenesis(t *testing.T) {
++	c := KsarovarChainConfig
++	if c.PostQuantumTime == nil || *c.PostQuantumTime != 0 {
++		t.Fatalf("postQuantumTime = %s, want 0 (post-quantum from genesis)", fmtUint64Ptr(c.PostQuantumTime))
++	}
++	if !c.Rules(big.NewInt(0), true, 0).IsPostQuantum {
++		t.Fatal("post-quantum rules not active at genesis")
++	}
++	// The rule needs the merge (it is a post-merge, timestamp-based fork).
++	if c.Rules(big.NewInt(0), false, 0).IsPostQuantum {
++		t.Fatal("post-quantum rules active without the merge")
++	}
++	// Upstream networks are unaffected.
++	for _, other := range []*ChainConfig{MainnetChainConfig, SepoliaChainConfig, HoodiChainConfig, MergedTestChainConfig} {
++		if other.PostQuantumTime != nil || other.Rules(big.NewInt(0), true, ^uint64(0)).IsPostQuantum {
++			t.Fatalf("post-quantum fork leaked into chain %v", other.ChainID)
++		}
++	}
++	if !strings.Contains(c.Description(), "Post-quantum") || !strings.Contains(c.String(), "PostQuantumTime: 0") {
++		t.Fatal("post-quantum fork missing from the config description")
++	}
++}
++
++func TestKsarovarPostQuantumCompatibility(t *testing.T) {
++	stored := ksarovarCopy()
++	// Removing or moving the fork after the head passed it must be refused.
++	for name, mutate := range map[string]func(*ChainConfig){
++		"removed": func(c *ChainConfig) { c.PostQuantumTime = nil },
++		"moved":   func(c *ChainConfig) { v := uint64(500); c.PostQuantumTime = &v },
++	} {
++		newcfg := ksarovarCopy()
++		mutate(newcfg)
++		err := stored.CheckCompatible(newcfg, 100, 1000)
++		if err == nil || !strings.Contains(err.What, "Post-quantum") {
++			t.Errorf("%s: got %v, want a post-quantum compatibility error", name, err)
++		}
++	}
++	if err := stored.CheckCompatible(ksarovarCopy(), 100, 1000); err != nil {
++		t.Fatalf("identical config incompatible: %v", err)
++	}
++}
+diff -ruN a/params/protocol_params_ksarovar.go b/params/protocol_params_ksarovar.go
+--- a/params/protocol_params_ksarovar.go	1970-01-01 05:30:00
++++ b/params/protocol_params_ksarovar.go	2026-12-05 14:14:28
+@@ -0,0 +1,55 @@
++// Copyright 2026 The Ksarovar Authors
++// This file is part of the Ksarovar fork of the go-ethereum library.
++//
++// The go-ethereum library is free software: you can redistribute it and/or modify
++// it under the terms of the GNU Lesser General Public License as published by
++// the Free Software Foundation, either version 3 of the License, or
++// (at your option) any later version.
++
++package params
++
++// Gas parameters of the Ksarovar post-quantum fork (ChainConfig.PostQuantumTime).
++const (
++	// PQTxPublicKeyBytes and PQTxSignatureBytes are the fixed ML-DSA-44
++	// (FIPS 204) encoding sizes carried by every post-quantum transaction.
++	PQTxPublicKeyBytes = 1312
++	PQTxSignatureBytes = 2420
++
++	// PQTxVerifyGas prices the ML-DSA-44 verification a node performs for
++	// every transaction. It equals the VERIFY_MLDSA44 precompile base cost.
++	PQTxVerifyGas uint64 = MLDSA44VerifyBaseGas
++
++	// PQTxAuthGas is added to the intrinsic gas (and to the EIP-7623 floor)
++	// of every transaction once the post-quantum fork is active. The 3,732
++	// authentication bytes stay in block history forever, so they are priced
++	// like non-zero calldata (16 gas per byte, EIP-2028), plus the verification
++	// work. Because the sizes are fixed, the surcharge is a constant:
++	//
++	//	12,000 + 16 * (1,312 + 2,420) = 71,712 gas
++	//
++	// A plain value transfer therefore costs 21,000 + 71,712 = 92,712 gas. The
++	// surcharge also bounds block size: at a 60M gas limit at most ~647 plain
++	// transfers (about 2.5 MB of signatures and keys) fit in a block.
++	PQTxAuthGas uint64 = PQTxVerifyGas + TxDataNonZeroGasEIP2028*(PQTxPublicKeyBytes+PQTxSignatureBytes)
++
++	// ML-DSA verification precompiles. The interface is the EIP-8355 draft
++	// (2026-07-30); the base costs are higher than the draft's 6,500 / 9,000 /
++	// 13,500. They were measured against the Go standard library ML-DSA that
++	// this client uses (pure Go, no assembly) and priced at ecrecover's
++	// throughput (3,000 gas for one secp256k1 recovery), using the slower of
++	// native arm64 and amd64, rounded up:
++	//
++	//	            arm64 native   amd64 (Rosetta)   gas at ecrecover parity
++	//	ecrecover        23.5 µs           32.4 µs   3,000 (reference)
++	//	ML-DSA-44        74 µs            117 µs     9,450 / 10,850 -> 12,000
++	//	ML-DSA-65       117 µs            181 µs    14,950 / 16,750 -> 18,000
++	//	ML-DSA-87       179 µs            283 µs    22,850 / 26,200 -> 27,000
++	//
++	// Pricing below cost would let a block of verifications take longer to
++	// process than its gas suggests (a denial-of-service vector). Re-measure
++	// before production on the real server hardware.
++	MLDSA44VerifyBaseGas  uint64 = 12000
++	MLDSA65VerifyBaseGas  uint64 = 18000
++	MLDSA87VerifyBaseGas  uint64 = 27000
++	MLDSAVerifyPerWordGas uint64 = 6 // per 32-byte message word (hashing), as in EIP-8355
++)
+diff -ruN a/version/ksarovar.go b/version/ksarovar.go
+--- a/version/ksarovar.go	2026-12-05 14:33:18
++++ b/version/ksarovar.go	2026-12-04 09:38:58
+@@ -0,0 +1,13 @@
++// Copyright 2026 The Ksarovar Authors
++// This file is part of the Ksarovar fork of the go-ethereum library.
++//
++// The go-ethereum library is free software: you can redistribute it and/or modify
++// it under the terms of the GNU Lesser General Public License as published by
++// the Free Software Foundation, either version 3 of the License, or
++// (at your option) any later version.
++
++package version
++
++// KsarovarVersion is the version of the Ksarovar customisations applied on top
++// of the upstream go-ethereum release identified by Major.Minor.Patch.
++const KsarovarVersion = "0.1.0"

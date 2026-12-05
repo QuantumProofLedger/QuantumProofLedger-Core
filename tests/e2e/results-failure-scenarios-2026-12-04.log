@@ -1,0 +1,27 @@
+[10:40:12] baseline: head slot 135, finalized epoch 2
+[10:40:12] PASS  baseline finality reached (finalized epoch 2)
+[10:40:12] SCENARIO 1: stopping all of node4 (EL + CL + VC); 48/64 validators remain
+[10:51:29] PASS  finality advanced with node4 down (2 -> 4)
+[10:51:29] PASS  chain kept producing blocks (slot 135 -> 192)
+[10:51:29] restarting node4
+[10:52:06] PASS  node4 resynced: same block 179 hash on node1 and node4
+[10:52:06] SCENARIO 2: validator downtime: stopping node3's validator client (validators 32..47)
+[11:11:05] validator 0 (online):  32000000696 -> 32000700852 gwei; validator 32 (offline): 32000003132 -> 31999069562 gwei
+[11:11:05] PASS  offline validator 32 was penalised (-933570 gwei)
+[11:11:05] PASS  online validator 0 earned rewards (+700156 gwei)
+[11:23:55] PASS  validator 32 earns again after restart (31998222122 -> 31999427293)
+[11:23:55] SCENARIO 3: stopping node3 and node4 entirely (32/64 validators, 50% online)
+[11:43:11] PASS  finality stalled at 50% online (finalized 9 -> 9 over 3 epochs)
+[11:43:11] PASS  blocks still produced while not finalizing (slot 354 -> 448)
+[11:43:11] restarting node3 and node4
+[12:01:58] PASS  finality resumed after recovery (9 -> 15)
+[12:01:59] PASS  node2 agrees on the finalized checkpoint
+[12:01:59] PASS  node3 agrees on the finalized checkpoint
+[12:01:59] PASS  node4 agrees on the finalized checkpoint
+[12:01:59] 13 passed, 0 failed
+node   el   cl   vc   elPeer elBlock    clPeer   headSlot justified  finalized 
+node1  up   up   up   3      445        3        544      16         15        
+node2  up   up   up   3      445        3        544      16         15        
+node3  up   up   up   3      445        3        544      16         15        
+node4  up   up   up   3      445        3        544      16         15        
+EXIT=0
