@@ -9,7 +9,7 @@ import { themes as prismThemes } from 'prism-react-renderer';
 
 const SITE_URL = process.env.SITE_URL || 'https://docs.ksarovar.example';
 const BASE_URL = process.env.BASE_URL || '/';
-const REPO_URL = process.env.REPO_URL || ''; // e.g. https://github.com/<org>/ksarovar
+const REPO_URL = process.env.REPO_URL || 'https://github.com/QuantumProofLedger/QuantumProofLedger-Core'; // e.g. https://github.com/<org>/ksarovar
 
 /** @type {import('@docusaurus/types').Config} */
 const config = {
