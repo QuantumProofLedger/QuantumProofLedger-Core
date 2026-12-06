@@ -1,0 +1,16 @@
+# Project-local pinned toolchain (Go, Prysm, Foundry, eth2-val-tools).
+# Created by scripts/install-deps.sh; never commit toolchain downloads/binaries.
+.toolchain/
+
+# Built binaries (ksarovar, beacon-chain, validator, forge, cast, tools).
+# Created by scripts/install-deps.sh and scripts/build.sh.
+bin/
+
+# Project-local temp dir (go build work dirs, key generation, etc.).
+.tmp/
+
+# Runtime node data and logs (created by scripts/net.sh).
+network/
+
+# Secrets (private keys, mnemonics, passwords, JWT) — mode 0700, never share/commit.
+secrets/
