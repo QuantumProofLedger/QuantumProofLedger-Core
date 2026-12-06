@@ -13,7 +13,7 @@ against Grover's algorithm), and the header is **bound to the ciphertext**,
 so editing it makes decryption fail.
 
 Written and read by `ksr-keygen`, `ksr-wallet new` and the Ksarovar Wallet
-(*Download keystore* / *Import → Keystore file*).
+(*Download keystore file* / *Import → Keystore*).
 
 ## Example
 

@@ -18,7 +18,8 @@ level 2).
 | Signature | 2,420 bytes | Hedged (randomised) signing: signing the same data twice gives two different, equally valid signatures. |
 
 Wallets show the seed as 64 hexadecimal characters, for example
-`0x3f1c…` (32 bytes). There is no mnemonic (BIP-39) or HD derivation yet.
+`0x3f1c…` (32 bytes). The protocol only sees seeds and keys; a recovery phrase
+is a wallet feature (below).
 
 ## The address
 
@@ -65,6 +66,28 @@ trick a user into signing a transaction by presenting it as a "message", and
 a signed message can never be submitted as a transaction. On Ethereum this
 separation is only a prefix convention; on Ksarovar it is cryptographic.
 
+## Recovery phrases
+
+[Ksarovar Wallet](../wallet/install-and-use.md) backs up all its accounts with
+one **24-word recovery phrase** (BIP-39 English word list, 256 bits of
+entropy). Each account's seed is derived from the phrase:
+
+```text
+bip39Seed = BIP-39 seed of the phrase (PBKDF2-HMAC-SHA512, empty passphrase)
+seed[i]   = HMAC-SHA256(key = bip39Seed, message = "ksarovar/ml-dsa-44/account/" + i)
+```
+
+`seed[i]` is an ordinary 32-byte seed, so a single account can be exported as a
+seed or keystore file and used with every Ksarovar tool.
+
+There is no cross-wallet standard for ML-DSA phrase derivation yet:
+
+* only Ksarovar Wallet restores accounts from its phrase;
+* the same 24 words in an Ethereum wallet give unrelated secp256k1 accounts,
+  and an Ethereum phrase in Ksarovar Wallet gives unrelated Ksarovar accounts.
+  **Never reuse an Ethereum phrase** for Ksarovar: the Ethereum wallet's keys
+  would expose the phrase to the attacks Ksarovar is meant to avoid.
+
 ## Storing keys
 
 Keys are stored encrypted in the **`ksarovar-pq-keystore`** format (version 1):
@@ -74,20 +97,22 @@ the AES-128 of Ethereum's V3 keystores does not. See
 [Keystore format](../reference/keystore-format.md).
 
 The node tools (`ksr-keygen`), the CLI (`ksr-wallet new`) and the browser
-wallet's *Download keystore* all write the same format and read each other's
-files.
+wallet's *Download keystore file* all write the same format and read each
+other's files. The browser wallet keeps its own vault (scrypt + AES-256-GCM)
+and uses keystore files for import and export.
 
 ## Creating an account
 
 | Tool | How |
 |---|---|
-| Browser | [Ksarovar Wallet](../wallet/install-and-use.md) → **Create a new account** |
+| Browser | [Ksarovar Wallet](../wallet/install-and-use.md) → **Create a new wallet** (then **Add account** for more) |
+| JavaScript | `ml_dsa44.keygen(seed)` with a random 32-byte seed: see [Sign transactions in JavaScript](../dapps/sign-transactions-js.md) |
 | Command line | `bin/ksr-wallet new --keystore my-key.json --password-file pw.txt` |
 
 ## Good practice
 
-* Write the seed down on paper and keep it offline. Anyone with the seed
-  controls the account.
+* Write the recovery phrase (or the seed) down on paper and keep it offline.
+  Anyone with it controls the accounts.
 * Keep the keystore file *and* its password; either alone is useless.
 * There is no hardware-wallet support yet: no hardware wallet implements
   ML-DSA today.

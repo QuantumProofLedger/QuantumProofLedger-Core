@@ -15,7 +15,7 @@ const REPO_URL = process.env.REPO_URL || 'https://github.com/QuantumProofLedger/
 const config = {
   title: 'Ksarovar Developer Docs',
   tagline: 'Build on the EVM chain with post-quantum accounts',
-  favicon: 'img/favicon.png',
+  favicon: 'img/ksarovar-icon.png',
 
   url: SITE_URL,
   baseUrl: BASE_URL,
@@ -56,12 +56,15 @@ const config = {
   themeConfig:
     /** @type {import('@docusaurus/preset-classic').ThemeConfig} */
     ({
-      colorMode: { defaultMode: 'light', respectPrefersColorScheme: true },
+      // Dark by default, like the Ksarovar wallet, explorer and faucet; the toggle keeps light mode.
+      colorMode: { defaultMode: 'dark', respectPrefersColorScheme: false },
+      image: 'img/ksarovar-logo.jpg',
       navbar: {
         title: 'Ksarovar',
-        logo: { alt: 'Ksarovar', src: 'img/logo.svg' },
+        logo: { alt: 'Ksarovar', src: 'img/ksarovar-logo.jpg' },
         items: [
           { type: 'docSidebar', sidebarId: 'docs', position: 'left', label: 'Docs' },
+          { to: '/docs/wallet/install-and-use', label: 'Apps', position: 'left' },
           { to: '/docs/dapps/provider-api', label: 'Dapps', position: 'left' },
           { to: '/docs/contracts/deploy', label: 'Contracts', position: 'left' },
           { to: '/docs/reference/json-rpc', label: 'Reference', position: 'left' },
@@ -88,6 +91,14 @@ const config = {
             ],
           },
           {
+            title: 'Apps',
+            items: [
+              { label: 'Ksarovar Wallet', to: '/docs/wallet/install-and-use' },
+              { label: 'Block explorer', to: '/docs/apps/explorer' },
+              { label: 'Faucet', to: '/docs/apps/faucet' },
+            ],
+          },
+          {
             title: 'Reference',
             items: [
               { label: 'JSON-RPC', to: '/docs/reference/json-rpc' },
@@ -100,10 +111,13 @@ const config = {
       },
       prism: {
         theme: prismThemes.github,
-        darkTheme: prismThemes.dracula,
+        darkTheme: prismThemes.nightOwl,
         additionalLanguages: ['solidity', 'bash', 'json', 'go'],
       },
-      mermaid: { theme: { light: 'neutral', dark: 'dark' } },
+      mermaid: {
+        theme: { light: 'neutral', dark: 'dark' },
+        options: { themeVariables: { fontFamily: 'system-ui, -apple-system, Segoe UI, Roboto, sans-serif' } },
+      },
     }),
 };
 

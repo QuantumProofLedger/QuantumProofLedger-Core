@@ -34,7 +34,7 @@ flowchart LR
 * RPC access to a Ksarovar node.
 * **32 KSR per validator**, plus a little for fees, in a Ksarovar account you
   control (a [keystore](../reference/keystore-format.md) from `ksr-wallet new`,
-  `ksr-keygen` or the browser wallet's *Download keystore*). Ethereum
+  `ksr-keygen` or the browser wallet's *Download keystore file*). Ethereum
   keystores do not work.
 * A **withdrawal address**: a Ksarovar account you control. Rewards are paid
   to it automatically, and the stake returns there on exit. It cannot be

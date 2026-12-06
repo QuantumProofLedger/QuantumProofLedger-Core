@@ -48,7 +48,10 @@ The practical consequence for developers is small:
   [Ksarovar Wallet](wallet/install-and-use.md) signs the post-quantum
   transaction. See [ethers, viem and web3](dapps/ethers.md).
 * **Reading the chain** works with any Ethereum tool: `cast call`, ethers
-  `JsonRpcProvider`, indexers, explorers.
+  `JsonRpcProvider`, indexers, explorers. [Ksarovar Explorer](apps/explorer.md)
+  is a ready-made browser-only explorer.
+* **Servers and scripts** sign with an ML-DSA-44 library instead of an ethers
+  `Wallet`. See [Sign transactions in JavaScript](dapps/sign-transactions-js.md).
 * **Signatures inside contracts** use the ML-DSA precompiles instead of
   `ecrecover`. See [Verify signatures in contracts](contracts/verify-signatures.md).
 
@@ -59,7 +62,9 @@ The practical consequence for developers is small:
 | Understand why this chain exists | [Why post-quantum](why-post-quantum.md) |
 | Run a network on my computer | [Run a local network](getting-started/local-network.md) |
 | Send KSR | [Your first transaction](getting-started/first-transaction.md) |
+| Use the wallet, explorer or faucet | [Ksarovar Wallet](wallet/install-and-use.md), [Explorer](apps/explorer.md), [Faucet](apps/faucet.md) |
 | Connect my dapp | [Provider API](dapps/provider-api.md), [ethers, viem and web3](dapps/ethers.md) |
+| Sign from a server or script | [Sign transactions in JavaScript](dapps/sign-transactions-js.md) |
 | Deploy contracts | [Deploy contracts](contracts/deploy.md) |
 | Port a contract that uses `ecrecover`, `permit` or EIP-712 | [ECDSA patterns and how to replace them](contracts/ecdsa-patterns.md) |
 | Know the exact transaction format | [Transactions](concepts/transactions.md), [JSON-RPC](reference/json-rpc.md) |

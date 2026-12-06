@@ -156,6 +156,12 @@ tests/e2e/rpc-contracts.sh
 | Currency | `KSR` |
 | Funded account | `dev`, 10,000 KSR at genesis |
 
+**Optional apps.** For a full local setup, run
+[Ksarovar Explorer](../apps/explorer.md) (`node serve.js`, port 4321) to browse
+the chain, and [Ksarovar Faucet](../apps/faucet.md) (port 3000) so that new
+accounts can get test KSR. [Ksarovar Wallet](../wallet/install-and-use.md) is
+preconfigured for these addresses.
+
 Next: [send your first transaction](first-transaction.md).
 
 ## Stop, restart, reset

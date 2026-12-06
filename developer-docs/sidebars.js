@@ -26,13 +26,13 @@ const sidebars = {
     },
     {
       type: 'category',
-      label: 'Wallet',
-      items: ['wallet/install-and-use', 'wallet/security-model'],
+      label: 'Apps',
+      items: ['wallet/install-and-use', 'wallet/security-model', 'apps/explorer', 'apps/faucet'],
     },
     {
       type: 'category',
       label: 'Build dapps',
-      items: ['dapps/provider-api', 'dapps/ethers', 'dapps/sign-in'],
+      items: ['dapps/provider-api', 'dapps/ethers', 'dapps/sign-in', 'dapps/sign-transactions-js'],
     },
     {
       type: 'category',

@@ -42,7 +42,17 @@ const provider = await findKsarovarWallet();
 if (!provider) alert('Please install Ksarovar Wallet');
 ```
 
-The provider also has `provider.isKsarovar === true`.
+The provider also has `provider.isKsarovar === true`, and the read-only
+properties `chainId` and `networkVersion`.
+
+The wallet's script runs before the page's own scripts, so `window.ksarovar`
+is normally there from the start. Code that may run first can wait for the
+`ksarovar#initialized` event:
+
+```js
+const provider = window.ksarovar ?? await new Promise((resolve) =>
+  window.addEventListener('ksarovar#initialized', () => resolve(window.ksarovar), { once: true }));
+```
 
 ## Connecting
 
@@ -50,6 +60,12 @@ The provider also has `provider.isKsarovar === true`.
 const [account] = await provider.request({ method: 'eth_requestAccounts' });
 // The wallet opens an approval window (and asks the user to unlock first if needed).
 ```
+
+The user chooses which of their accounts to share, and each site sees only the
+account chosen for it. `eth_requestAccounts` therefore always returns one
+address, and a site that is already connected gets it back without a new
+window. Users can change a site's account or disconnect it in the wallet's
+**Sites** tab; the site then receives `accountsChanged`.
 
 Addresses are returned in lower case.
 
@@ -80,15 +96,16 @@ omitted, `0x2` or `0x10`: the result is always a type `0x10` transaction. A
 
 | Method | Behaviour |
 |---|---|
-| `eth_requestAccounts` | Approval window (unlock first if locked). Returns `[address]`. |
-| `wallet_requestPermissions` | Same approval. Returns `[{ parentCapability: "eth_accounts", invoker: origin, caveats: [] }]` (EIP-2255). |
+| `eth_requestAccounts` | Approval window (unlock first if locked) in which the user picks the account. Returns `[address]`. |
+| `wallet_requestPermissions` | Same approval. Returns `[{ parentCapability: "eth_accounts", invoker: origin, date, caveats: [{ type: "restrictReturnedAccounts", value: [address] }] }]` (EIP-2255). |
 | `eth_accounts` | `[address]` if this site is connected and the wallet is unlocked, else `[]`. |
 | `eth_coinbase` | The address, or `null`. |
-| `eth_chainId` | `"0x22c1"` (the configured chain). |
-| `net_version` | `"8897"`. |
+| `eth_chainId` | The selected network's chain ID, for example `"0x22c1"`. |
+| `net_version` | The same in decimal, for example `"8897"`. |
 | `wallet_getPermissions` | Standard EIP-2255 result. |
 | `wallet_revokePermissions` | Disconnects the site. |
-| `wallet_switchEthereumChain`, `wallet_addEthereumChain` | `null` for chain `0x22c1`; error `4902` for any other chain. |
+| `wallet_switchEthereumChain` | `null` if that chain is already selected. For another network configured in the wallet, an approval window; the switch applies to every site. Unknown chain: error `4902`. |
+| `wallet_addEthereumChain` | Like `wallet_switchEthereumChain` for known chains. For a new chain, an approval window showing the name, chain ID and RPC URL (`rpcUrls` must contain an `http(s)` URL); on approval the wallet adds the network and switches to it. |
 
 ### Transactions
 
@@ -131,7 +148,7 @@ contract.
 ```json
 {
   "name": "Ksarovar Wallet",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "signatureAlgorithm": "ML-DSA-44 (FIPS 204)",
   "transactionType": "0x10",
   "messagePrefix": "\u0019Ksarovar Signed Message:\n",
@@ -149,8 +166,9 @@ These are passed straight to the configured node: `eth_blockNumber`,
 `eth_getBlockByNumber`, `eth_getBlockByHash`, `eth_getBlockReceipts`,
 `eth_getBlockTransactionCountByHash`, `eth_getBlockTransactionCountByNumber`,
 `eth_getTransactionByBlockHashAndIndex`,
-`eth_getTransactionByBlockNumberAndIndex`, `eth_syncing`, `eth_blobBaseFee`,
-`eth_protocolVersion`, `web3_clientVersion`.
+`eth_getTransactionByBlockNumberAndIndex`, `eth_getUncleCountByBlockHash`,
+`eth_getUncleCountByBlockNumber`, `eth_syncing`, `net_listening`,
+`web3_clientVersion`.
 
 For heavy reading (log scans, polling), use your own `JsonRpcProvider`
 connected directly to a node instead of the wallet.
@@ -166,15 +184,15 @@ connected directly to a node instead of the wallet.
 
 ```js
 provider.on('accountsChanged', (accounts) => { /* [] when locked or disconnected */ });
-provider.on('chainChanged', (chainId) => { /* the user changed the chain ID in Settings */ });
+provider.on('chainChanged', (chainId) => { /* the user or a site switched networks */ });
 provider.on('connect', ({ chainId }) => {});
 ```
 
 | Event | When |
 |---|---|
 | `connect` | The provider is ready: `{ chainId }`. |
-| `accountsChanged` | Connect, lock (`[]`), unlock, disconnect (`[]`), wallet removal (`[]`). |
-| `chainChanged` | The chain ID in the wallet's Settings changes. |
+| `accountsChanged` | Connect, a change of the site's account in the **Sites** tab, lock (`[]`), unlock, disconnect (`[]`), wallet removal (`[]`). |
+| `chainChanged` | The selected network changes to one with another chain ID (from the wallet, or an approved `wallet_switchEthereumChain` / `wallet_addEthereumChain`). |
 
 `on`, `once` and `removeListener` are supported. The legacy `enable()`,
 `send()` and `sendAsync()` methods exist for old libraries.
@@ -189,7 +207,7 @@ node errors also keep the node's `data`.
 | `4001` | The user rejected the request (or closed the approval window). |
 | `4100` | Not authorised: site not connected, wrong `from`, or the wallet is locked. |
 | `4200` | Method not supported (including all ECDSA signing methods). |
-| `4902` | Unknown chain: only chain `0x22c1` is available. |
+| `4902` | Unknown chain: `wallet_switchEthereumChain` for a chain the wallet has not configured. Use `wallet_addEthereumChain`. |
 | `-32002` | Too many waiting requests from this site (maximum 3). |
 | `-32602` | Invalid parameters. |
 | `-32603` | Internal error, or the node could not be reached. |

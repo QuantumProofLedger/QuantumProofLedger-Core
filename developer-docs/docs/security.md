@@ -21,7 +21,8 @@ hold significant value on Ksarovar until the audit items below are complete.
 | Account keys and transaction signatures | ML-DSA-44 (FIPS 204) | ✔ |
 | Contract-level signature verification | ML-DSA-44/65/87 precompiles | ✔ |
 | Wallet message signatures | ML-DSA-44, separate context | ✔ |
-| Keystores | scrypt + AES-256-GCM | ✔ (256-bit symmetric) |
+| Keystores and the browser wallet's vault | scrypt + AES-256-GCM | ✔ (256-bit symmetric) |
+| Wallet recovery phrase | 24 words, 256-bit entropy | ✔ (128-bit margin against Grover's algorithm) |
 | Addresses, state trie, block hashes | Keccak-256 | ✔ (hash-based) |
 | Engine API authentication | HMAC-SHA256 JWT, 256-bit secret | ✔ (symmetric) |
 | Validator signatures | BLS12-381 | ✘ classical; [roadmap](roadmap.md) phase 3 |
@@ -44,8 +45,11 @@ out of accounts: every transaction still needs a valid ML-DSA-44 signature.
   be replayed as the other.
 * **Chain binding.** The chain ID is signed (EIP-155 style), and the network
   uses Ksarovar-specific consensus fork versions.
-* **Standard cryptography.** ML-DSA comes from Go's standard library; no
-  custom cryptographic code.
+* **Standard cryptography.** In the node and the Go tools, ML-DSA comes from
+  Go's standard library; no custom cryptographic code. The browser wallet, the
+  explorer and the faucet use the open-source
+  [`@noble/post-quantum`](https://github.com/paulmillr/noble-post-quantum)
+  library, which is self-audited but not yet independently audited.
 * **DoS-aware gas.** The per-transaction surcharge and the precompile prices
   are derived from benchmarks and from the bytes each transaction adds to
   history.
