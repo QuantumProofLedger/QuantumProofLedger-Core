@@ -49,6 +49,12 @@ The build fails on broken links, broken anchors and broken Markdown links
    wallet a reverse-DNS name based on a domain you own, update
    `docs/dapps/provider-api.md` too.
 
+6. **App downloads.** The docs tell readers to "get the `ksarovar-wallet`,
+   `ksarovar-explorer` and `ksarovar-faucet` folders from the Ksarovar apps".
+   Replace that with real download or repository links once the apps are
+   published (`docs/wallet/install-and-use.md`, `docs/apps/explorer.md`,
+   `docs/apps/faucet.md`).
+
 ## Deploy examples
 
 **GitHub Pages** (GitHub Actions): build with the `SITE_URL`/`BASE_URL` for
@@ -69,7 +75,7 @@ developer-docs/
 ├── sidebars.js            sidebar order
 ├── docs/                  the documentation pages (Markdown)
 ├── src/pages/index.js     the home page
-├── src/css/custom.css     theme colours and home-page styles
+├── src/css/custom.css     theme (dark default, Ksarovar palette) and home-page styles
 └── static/img/            logo and favicon
 ```
 

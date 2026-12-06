@@ -26,6 +26,10 @@ Ksarovar rejects ECDSA transactions. Use the
 No. Ethereum keys are secp256k1 keys. Ksarovar accounts are ML-DSA-44 keys,
 created fresh.
 
+Ksarovar Wallet also uses a 24-word recovery phrase, but derives ML-DSA-44
+keys from it. **Do not reuse an Ethereum phrase**: create a new one in Ksarovar
+Wallet. See [Recovery phrases](concepts/accounts-and-keys.md#recovery-phrases).
+
 ### Do my Solidity contracts need changes?
 
 Usually not. Contracts compile and run identically. You only need changes
@@ -75,14 +79,24 @@ No. Both are ECDSA-signed transaction formats, so they are disabled.
 
 ### Do block explorers work?
 
-Explorers read the chain over standard JSON-RPC, and every read method works.
-They need to accept transaction type `0x10` and take the sender from `from`.
-See [JSON-RPC differences](reference/json-rpc.md#for-indexer-and-explorer-authors).
+Yes. [Ksarovar Explorer](apps/explorer.md) runs entirely in the browser
+against any node and checks each transaction's ML-DSA-44 signature itself.
+
+Other explorers read the chain over standard JSON-RPC, and every read method
+works. They need to accept transaction type `0x10` and take the sender from
+`from`. See [JSON-RPC differences](reference/json-rpc.md#for-indexer-and-explorer-authors).
 
 ### Is there a public testnet or faucet?
 
-Not yet. Ksarovar currently runs as a development network. Run your own with
-the [local network guide](getting-started/local-network.md).
+No public testnet yet. Ksarovar currently runs as a development network. Run
+your own with the [local network guide](getting-started/local-network.md), and
+add [Ksarovar Faucet](apps/faucet.md) to it if other people need test KSR.
+
+### Can a server or script send transactions without the browser wallet?
+
+Yes. Sign type `0x10` transactions with an ML-DSA-44 library: see
+[Sign transactions in JavaScript](dapps/sign-transactions-js.md), or use the
+[`ksr-wallet` CLI](reference/ksr-wallet-cli.md).
 
 ### Is there a hardware wallet?
 

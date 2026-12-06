@@ -39,14 +39,17 @@ it takes about 30 minutes.
 |---|---|---|
 | HTTP JSON-RPC | coming soon | `http://127.0.0.1:8545` |
 | WebSocket | coming soon | `ws://127.0.0.1:8546` |
-| Block explorer | coming soon | – |
-| Faucet | coming soon | the pre-funded `dev` account ([see here](getting-started/first-transaction.md)) |
+| Block explorer | coming soon | [Ksarovar Explorer](apps/explorer.md), `http://127.0.0.1:4321` |
+| Faucet | coming soon | the pre-funded `dev` account ([see here](getting-started/first-transaction.md)), or [Ksarovar Faucet](apps/faucet.md) at `http://127.0.0.1:3000` |
 
 ## Adding the network to a wallet
 
 Only wallets that can produce ML-DSA-44 signatures can send transactions on
 Ksarovar. Today that is the [Ksarovar Wallet](wallet/install-and-use.md),
-which is preconfigured for chain 8897.
+which is preconfigured for a local network on chain 8897 (RPC
+`http://127.0.0.1:8545`, explorer `http://127.0.0.1:4321`, faucet
+`http://127.0.0.1:3000`). Add other networks in its Settings, or let a dapp
+propose one with `wallet_addEthereumChain`.
 
 You *can* add Ksarovar to MetaMask as a custom network (chain ID 8897,
 currency KSR) to view balances, but MetaMask **cannot send** transactions

@@ -59,6 +59,9 @@ read method works. Two details matter:
   in `from`. Software that recomputes the sender with `ecrecover` must use
   `from` instead.
 
+[Ksarovar Explorer](../apps/explorer.md) is a ready-made explorer that handles
+both and re-verifies the ML-DSA-44 signatures in the browser.
+
 Tools that strictly validate the transaction type may need to accept `0x10`.
 
 ## Solidity compiler settings

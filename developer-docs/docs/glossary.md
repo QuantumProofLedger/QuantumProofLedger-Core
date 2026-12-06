@@ -58,6 +58,10 @@ The 71,712 gas every Ksarovar transaction pays on top of Ethereum's intrinsic ga
 
 A built-in contract at a fixed low address, implemented natively by the node. Ksarovar adds ML-DSA verification at `0x12`, `0x13` and `0x14`.
 
+### Recovery phrase
+
+24 words (BIP-39 English word list, 256 bits of entropy) from which Ksarovar Wallet derives all its accounts. Ksarovar-specific: the same words give different accounts in Ethereum wallets. See [Recovery phrases](concepts/accounts-and-keys.md#recovery-phrases).
+
 ### Seed
 
 The 32-byte secret from which an ML-DSA-44 key pair is derived. It is the private key of a Ksarovar account.

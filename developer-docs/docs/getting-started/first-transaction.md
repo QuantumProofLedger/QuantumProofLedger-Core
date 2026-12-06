@@ -1,7 +1,7 @@
 ---
 id: first-transaction
 title: Your first transaction
-description: Send KSR with a post-quantum signature from the command line or the browser wallet, and inspect the result.
+description: Send KSR with a post-quantum signature from the command line or the browser wallet, and inspect the result in the explorer or with JSON-RPC.
 ---
 
 # Your first transaction
@@ -36,20 +36,35 @@ All flags: [ksr-wallet CLI reference](../reference/ksr-wallet-cli.md).
 
 ## Option B: browser wallet
 
-1. Build and install the [Ksarovar Wallet](../wallet/install-and-use.md).
-2. In the wallet choose **Import** → **Keystore file**, select
-   `secrets/el-keystore/dev.json`, and enter the password from
-   `secrets/el-passwords/dev.txt`. Then choose a wallet password.
+1. Install [Ksarovar Wallet](../wallet/install-and-use.md) and create a
+   wallet (or choose **I already have a wallet**).
+2. Get KSR, either way:
+   * **Import the dev account:** account menu → **Import** → **Keystore**,
+     select `secrets/el-keystore/dev.json` and enter the password from
+     `secrets/el-passwords/dev.txt`;
+   * **Use a faucet:** if the network runs [Ksarovar Faucet](../apps/faucet.md),
+     click **Faucet** in the wallet, paste your address and request KSR.
 3. Click **Send**, enter a recipient and an amount, click **Review**, then
    **Sign & send**.
 
 The review screen shows the gas (92,712 for a plain transfer), the maximum
-fee and the maximum total.
+fee and the maximum total. When the transaction is in a block, **View in
+explorer** opens it.
+
+## Option C: JavaScript
+
+A script can sign by itself with an ML-DSA-44 library: see
+[Sign transactions in JavaScript](../dapps/sign-transactions-js.md).
 
 ## Inspect the transaction
 
-Any Ethereum tool can read Ksarovar transactions. With `cast` (installed in
-`bin/` by the setup):
+**In the explorer.** With [Ksarovar Explorer](../apps/explorer.md) running
+against your node, open `#/tx/0xTransactionHash`. The post-quantum signature
+panel shows the public key and the signature, and your browser re-checks the
+ML-DSA-44 signature and the sender address.
+
+**With command-line tools.** Any Ethereum tool can read Ksarovar transactions.
+With `cast` (installed in `bin/` by the setup):
 
 ```bash
 bin/cast tx 0xTransactionHash --rpc-url http://127.0.0.1:8545
