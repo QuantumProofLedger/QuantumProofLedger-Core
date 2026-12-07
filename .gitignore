@@ -14,3 +14,4 @@ network/
 
 # Secrets (private keys, mnemonics, passwords, JWT) — mode 0700, never share/commit.
 secrets/
+secrets
