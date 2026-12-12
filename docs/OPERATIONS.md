@@ -32,8 +32,6 @@ Temporary files go to `.tmp/` inside the project (override with `KSR_TMPDIR`).
 scripts/build.sh
 # bin/ksarovar          customised geth (reports "ksarovar ... 1.17.11-stable-ksr0.1.0", chain ID 8897)
 # bin/ksr-keygen, ksr-genesis, ksr-check, ksr-p2pkeys, ksr-wallet
-scripts/build-wallet.sh
-# wallet/extension/core/ksr.wasm (+ wasm_exec.js), bin/ksarovar-wallet.zip
 ```
 
 The build uses `-trimpath -buildvcs=false` with the pinned toolchain, so the same
@@ -52,11 +50,11 @@ source scripts/env.sh
 (cd contracts && HOME=$KSR_TOOLCHAIN/home ../bin/forge test)
 # against a running network:
 tests/e2e/rpc-contracts.sh            # RPC, propagation, post-quantum transactions, ECDSA rejection, contracts, precompile (43 checks)
-tests/e2e/pq-verifier.sh              # wallet message signatures verified by a contract on chain (9 checks)
-tests/wallet/run.sh                   # browser wallet: Go + WebAssembly + real Chrome (see docs/WALLET.md §6)
+tests/e2e/pq-verifier.sh              # Ksarovar Wallet message signatures verified on chain (9 checks; KSR_WALLET=wallet repo)
+# browser wallet: npm test in the QuantumProofLedger-Wallet repository (see docs/WALLET.md §6)
 python3 -I tests/e2e/accounting.py    # exact KSR accounting
-tests/e2e/failure-scenarios.sh        # node failure, validator downtime, 50% outage (~1 h)
-tests/e2e/new-validators.sh node5     # post-genesis validators: deposit -> active -> earning (~1.5 h)
+tests/e2e/failure-scenarios.sh [1 2 3] # node failure, validator downtime, 50% outage (~1 h for all three)
+tests/e2e/new-validators.sh node5     # post-genesis validators: deposit -> active -> attestation rewards (~1.5 h)
 ```
 
 ## 3. Keys (once per network)
@@ -158,7 +156,7 @@ unchanged.
 
 | Tool | Reads (balances, calls, logs) | Sends transactions |
 |---|---|---|
-| **Ksarovar Wallet** (browser) | yes | **yes**: [WALLET.md](WALLET.md), [guides/06-wallet.md](guides/06-wallet.md) |
+| **Ksarovar Wallet** (browser, `QuantumProofLedger-Wallet` repository) | yes | **yes**: [WALLET.md](WALLET.md), [guides/06-wallet.md](guides/06-wallet.md) |
 | **`ksr-wallet`** (CLI) | – | **yes** (below) |
 | dapps with ethers/web3/viem through the Ksarovar Wallet provider | yes | **yes** (`eth_sendTransaction`; ethers v6 tested) |
 | MetaMask and other Ethereum wallets | yes, as a network | no (ECDSA only) |
@@ -188,13 +186,14 @@ Options: `--rpc URL`, `--gas N` (default: estimate), `--tip`, `--fee-cap`,
 same keystore format as `ksr-keygen` and the browser wallet, so keys move
 freely between them.
 
-**Browser wallet network settings** (Settings in the extension):
+**Browser wallet network** (Ksarovar Wallet's built-in "Ksarovar Devnet"; Settings → Networks to change):
 
 | Field | Value |
 |---|---|
-| RPC URL | `http://127.0.0.1:8545` (default) |
-| Chain ID | `8897` (default) |
+| RPC URL | `http://127.0.0.1:8545` |
+| Chain ID | `8897` |
 | Currency | KSR |
+| Explorer / faucet | `http://127.0.0.1:4321` / `http://127.0.0.1:3000` |
 
 For a funded devnet account, import `secrets/el-keystore/dev.json` with the
 password in `secrets/el-passwords/dev.txt`.

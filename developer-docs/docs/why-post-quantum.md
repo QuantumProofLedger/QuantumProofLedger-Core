@@ -84,12 +84,13 @@ flowchart TB
     end
     subgraph NEXT["🛠️ Roadmap"]
         direction LR
+        R1b["Phase 1b: audit, hardening,<br/>public testnet"]
         R2["Phase 2: hybrid post-quantum<br/>P2P handshakes"]
         R3["Phase 3: post-quantum<br/>validator signatures<br/>(replacing BLS)"]
         R4["Phase 4: data availability<br/>without KZG, blobs back"]
     end
     NOW --> NEXT
-    R2 --> R3 --> R4
+    R1b --> R2 --> R3 --> R4
     style NOW fill:#dcf5e3,stroke:#1a7f37,color:#000
     style NEXT fill:#fff6e5,stroke:#b7791f,color:#000
 ```

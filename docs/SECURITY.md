@@ -8,7 +8,7 @@
 | Slashing protection | Prysm's validator DB (`network/nodeN/vc`). The procedure for moving keys is in guides/05-operations-and-troubleshooting.md §4. |
 | Execution keys | ML-DSA-44 accounts in `ksarovar-pq-keystore` v1 files (scrypt N=2¹⁸ + AES-256-GCM, header bound as additional data) with random 256-bit passwords. The treasury key is never written in plaintext. Plaintext 32-byte seeds exist only for node1..4 and dev, in `secrets/devnet-private-keys.env` (`NAME_PQ_SEED`), for devnet tooling. |
 | Transaction signatures | Post-quantum ML-DSA-44 (FIPS 204) only; ECDSA transactions are rejected by the pool, block validation and RPC. The signature covers the public key and uses the context `ksarovar/tx/v1`, so message signatures can never be replayed as transactions. Details: [POST-QUANTUM.md](POST-QUANTUM.md). |
-| Browser wallet | Seed encrypted at rest (same keystore format); while unlocked held only in `chrome.storage.session` (memory, extension-only); auto-lock after 15 minutes; per-site connection approval and per-request approval windows; the site's origin comes from Chrome, not the page; chain ID checked against the node before signing. Details: [WALLET.md](WALLET.md) §4. |
+| Browser wallet (Ksarovar Wallet) | Keys encrypted at rest (scrypt + AES-256-GCM vault; exports in the keystore format above); while unlocked held only in `chrome.storage.session` (memory, extension-only); auto-lock after 15 minutes; per-site connection approval and per-request approval windows; the site's origin comes from Chrome, not the page; chain ID checked against the node before signing. Details: [WALLET.md](WALLET.md) §4. |
 | Engine API | Per-node 256-bit JWT secret (0600), bound to 127.0.0.1, vhost `localhost`. |
 | JSON-RPC | Bound to 127.0.0.1. HTTP exposes only `eth,net,web3,txpool`; WebSocket only on node1. `admin`/`debug`/`personal` are not exposed over HTTP/WS; admin is IPC-only (file permissions). No unlocked accounts. HTTP vhosts restricted to `localhost,127.0.0.1` (DNS-rebinding protection). CORS `*` on node1 only, for browser-based tools on localhost (the Ksarovar Wallet extension itself needs no CORS: it holds a host permission). |
 | Beacon/validator APIs | gRPC and REST bound to 127.0.0.1. |
@@ -28,8 +28,8 @@
 ## 3. Production checklist (not done yet)
 
 - [ ] Independent security review of the Geth diff (`patches/`) and of the operational scripts.
-- [ ] Independent review of the post-quantum code: `crypto/pqsig`, `core/types/tx_pq.go`, the signer and pool rules, the precompiles, `tools/internal/pqkeystore`, `tools/internal/walletcore`.
-- [ ] Security review of the browser wallet (`wallet/extension`), including the message flow, storage and approval UI, before it holds real value.
+- [ ] Independent review of the post-quantum code: `crypto/pqsig`, `core/types/tx_pq.go`, the signer and pool rules, the precompiles, `tools/internal/pqkeystore`.
+- [ ] Security review of Ksarovar Wallet (`QuantumProofLedger-Wallet`), including its recovery-phrase derivation, message flow, storage and approval UI, before it holds real value.
 - [ ] Re-benchmark ML-DSA verification on the production hardware and adjust `PQTxAuthGas` and the precompile gas (POST-QUANTUM.md §5).
 - [ ] Decide the plan for the still-classical parts: validator BLS signatures, P2P handshakes (POST-QUANTUM.md §8 and §11).
 - [ ] Bump the client version (e.g. `ksr0.2.0`) so post-quantum nodes are distinguishable from the earlier ECDSA build.

@@ -288,8 +288,12 @@ None of the Ethereum drafts was scheduled for a fork at the time of writing.
 
 | Phase | Content | Status |
 |---|---|---|
-| 1 | ML-DSA-44 transactions and addresses, ECDSA rejected, ML-DSA precompiles, keystores, CLI and browser wallets | **done** (2026-12-05) |
-| 1b | Re-benchmark gas on production hardware; external audit of the fork and wallet; version bump (e.g. `ksr0.2.0`) | open |
-| 2 | Hybrid post-quantum P2P handshakes (EL devp2p, CL libp2p) | open |
-| 3 | Post-quantum validator signatures (Lean consensus or a Prysm fork) | open, large |
-| 4 | Data availability without KZG, then re-enable blobs | open |
+| 1 | ML-DSA-44 transactions and addresses, ECDSA rejected, ML-DSA-44/65/87 precompiles, keystores, CLI and browser wallets (Ksarovar Wallet 1.0), browser-only explorer, contract-based faucet, developer docs, whitepaper | **done** (2026-12-05) |
+| 1b | Hardening and public testnet: external audit of the fork, wallet and contracts, then a bug bounty; re-benchmark gas on production hardware; multi-server, long-running and failure testing; public testnet with RPC, explorer and faucet; version bump (go-ethereum, Prysm, `ksr0.2.0`); final token economics | next |
+| 2 | Hybrid post-quantum P2P handshakes: X25519 + ML-KEM-768, ML-DSA node identities (EL devp2p, CL libp2p) | research |
+| 3 | Post-quantum validator signatures (Lean consensus or a Prysm fork) | research, large |
+| 4 | Data availability without KZG, then re-enable blobs | research |
+
+The same phases appear in the developer docs (`docs/roadmap.md`), the website
+roadmap, the whitepaper (§09) and the future-scope backlog (`06-protocol-roadmap.md`).
+Change them together.

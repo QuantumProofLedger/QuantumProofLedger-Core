@@ -153,10 +153,10 @@ Ksarovar accounts are **post-quantum** (ML-DSA-44). MetaMask and other
 Ethereum wallets can't send transactions here; use the Ksarovar Wallet or
 `ksr-wallet` instead.
 
-**Browser wallet:** build it with `scripts/build-wallet.sh`, then open
-`chrome://extensions`, turn on *Developer mode*, click *Load unpacked* and
-choose `wallet/extension`. To get a funded account, choose *Import* →
-*Keystore file*, pick `secrets/el-keystore/dev.json`, and enter the password
+**Browser wallet:** Ksarovar Wallet is its own repository,
+`QuantumProofLedger-Wallet`, with nothing to build. Open `chrome://extensions`,
+turn on *Developer mode*, click *Load unpacked* and choose that folder. To get a
+funded account, choose *I already have a wallet* → *Keystore*, pick `secrets/el-keystore/dev.json`, and enter the password
 from `secrets/el-passwords/dev.txt`. It holds 10,000 KSR. Never use that
 account anywhere else. Step by step: [06 – Wallet](06-wallet.md).
 

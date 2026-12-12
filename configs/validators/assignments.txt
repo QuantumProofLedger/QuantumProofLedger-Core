@@ -2,3 +2,4 @@ node1 validators 0..15 withdrawal=0x8571CB1865Fb3D9A5C4C958297aDfe79E95594dC
 node2 validators 16..31 withdrawal=0xf0A930181A72e921900ad2dd4aEe40002737450d
 node3 validators 32..47 withdrawal=0x36BB30f4861Fa276095316397c3562585FCc11e5
 node4 validators 48..63 withdrawal=0xA8575D84E32570501aD48390f0501124ad0fFe3b
+pqtest: 1 key(s) imported into node1 on 2026-12-12T06:59:40Z

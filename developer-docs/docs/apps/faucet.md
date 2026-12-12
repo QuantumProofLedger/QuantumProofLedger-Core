@@ -80,8 +80,8 @@ reentrancy.
 ## Run it
 
 Requirements: Node.js 20.19 or newer, a Ksarovar node's JSON-RPC, and a funded
-Ksarovar account for the faucet. Get the `ksarovar-faucet` folder from the
-Ksarovar apps, then:
+Ksarovar account for the faucet. Get the `ksarovar-faucet` folder (in the
+`QuantumProofLedger-website` repository), then:
 
 ```bash
 npm install

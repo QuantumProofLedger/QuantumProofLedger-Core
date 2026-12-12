@@ -137,9 +137,10 @@ upstream releases can be re-applied with `patch`.
 * **Tools.** `ksr-wallet` (CLI: send, deploy, sign transactions and messages) and
   `scripts/deposit.sh` sign post-quantum transactions. `cast`/`forge`/Hardhat
   are used only for compiling, testing, ABI encoding and read-only calls.
-* **Browser wallet.** `wallet/extension` (Manifest V3). Its signing core is
-  `tools/internal/walletcore` compiled to WebAssembly, so it signs with the same
-  Go code as the node. Architecture and security model: [WALLET.md](WALLET.md).
+* **Browser wallet.** Ksarovar Wallet, its own `QuantumProofLedger-Wallet`
+  repository (Manifest V3, ML-DSA-44 in JavaScript from `@noble/post-quantum`).
+  It reads and writes the same keys and keystores as the tools above. How it
+  fits the chain and its security model: [WALLET.md](WALLET.md).
 * **Still classical:** validator BLS signatures, P2P handshakes, KZG. See
   POST-QUANTUM.md §8.
 

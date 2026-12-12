@@ -17,9 +17,9 @@ finality.
 | 🛡️ **Quantum-resistant accounts** | ML-DSA-44 (NIST FIPS 204) on every transaction, from genesis |
 | 🚫 **No ECDSA attack surface** | secp256k1 transactions are rejected by the pool, the RPC and block validation |
 | ⚙️ **Full EVM** | Solidity and existing contracts deploy unchanged; reading tools (`cast call`, explorers) just work |
-| 🔌 **Dapp-ready wallet** | [Ksarovar Wallet](docs/WALLET.md) browser extension with a standard Ethereum provider (EIP-1193 / EIP-6963); ethers v6 tested |
+| 🔌 **Dapp-ready wallet** | [Ksarovar Wallet](docs/WALLET.md) browser extension (its own `QuantumProofLedger-Wallet` repository) with a standard Ethereum provider (EIP-1193 / EIP-6963) |
 | ✍️ **Post-quantum verification in contracts** | ML-DSA-44/65/87 precompiles plus a ready Solidity library |
-| ✅ **Tested end to end** | 43 node checks, 85 browser-wallet checks in real Chrome, 9 on-chain verifier checks, finality confirmed |
+| ✅ **Tested end to end** | 43 node checks, 9 on-chain verifier checks, 43 Ksarovar Wallet checks in real Chrome, finality confirmed |
 
 ---
 
@@ -162,10 +162,10 @@ flowchart LR
     style EL fill:#dcf5e3,stroke:#1a7f37,color:#000
 ```
 
-The browser wallet, the CLI and the node use **the same Go cryptography code**
-(compiled to WebAssembly for the browser), so a transaction the wallet signs
-is byte-for-byte what the node expects. Tests check this against geth's own
-transaction code.
+The CLI uses **the same Go cryptography code** as the node. The browser wallet
+implements the same transaction format in JavaScript (`@noble/post-quantum`),
+checks every signature before sending, and its end-to-end tests send real
+transactions to the devnet and verify its message signatures on chain.
 
 ---
 
@@ -184,11 +184,12 @@ flowchart LR
         M["Wallet message<br/>signatures"]
     end
     subgraph NEXT["🛠️ Roadmap"]
+        R1b["Phase 1b: audit, hardening,<br/>public testnet"]
         R2["Phase 2: hybrid post-quantum<br/>P2P handshakes"]
         R3["Phase 3: post-quantum<br/>validator signatures<br/>(replacing BLS)"]
         R4["Phase 4: data availability<br/>without KZG, blobs back"]
     end
-    NOW --> R2 --> R3 --> R4
+    NOW --> R1b --> R2 --> R3 --> R4
     style NOW fill:#dcf5e3,stroke:#1a7f37,color:#000
     style NEXT fill:#fff6e5,stroke:#b7791f,color:#000
 ```
@@ -200,7 +201,7 @@ Details and the risk of each still-classical part: [docs/POST-QUANTUM.md](docs/P
 * **Bigger transactions.** Post-quantum keys and signatures are large: ~3.8 KB
   per transfer, about 647 transfers per 60M-gas block.
 * **Higher gas per transaction:** 92,712 for a transfer instead of 21,000.
-  The fee is still tiny on a quiet chain (base fee from 7 wei).
+  The fee is still tiny on a quiet chain (the base fee starts at 1 gwei and falls to 7 wei).
 * **ECDSA wallets can't sign.** MetaMask, hardware wallets, `cast send`,
   `forge create` and Hardhat deployments are replaced by the Ksarovar Wallet
   and `ksr-wallet`. All of them can still *read* the chain.
@@ -241,8 +242,8 @@ scripts/net.sh init          # initialise node1..node4 data directories
 scripts/net.sh start         # start 12 processes (EL, beacon, validator per node)
 scripts/net.sh status        # peers, head, justified/finalized epochs
 tests/e2e/rpc-contracts.sh   # RPC, propagation, post-quantum transactions, ECDSA rejection, contracts
-scripts/build-wallet.sh      # browser wallet → load wallet/extension in chrome://extensions
-tests/wallet/run.sh          # wallet tests (Go, WebAssembly, real Chrome against the devnet)
+tests/e2e/pq-verifier.sh     # wallet message signatures verified on chain (needs the wallet repo)
+# Browser wallet: load the QuantumProofLedger-Wallet folder in chrome://extensions
 scripts/net.sh stop
 ```
 
@@ -281,8 +282,7 @@ ksarovar/
 ├── patches/               the complete Ksarovar diff against upstream (scripts/make-patch.sh)
 ├── bin/                   ksarovar, Prysm (beacon-chain, validator, prysmctl), forge/cast, tools
 ├── tools/                 Go tools: ksr-keygen, ksr-genesis, ksr-check, ksr-p2pkeys, ksr-wallet (CLI),
-│                          ksr-wallet-wasm + internal/walletcore (browser wallet core), pqkeystore (+ tests)
-├── wallet/extension/      Ksarovar Wallet browser extension (Manifest V3)
+│                          internal/pqkeystore, internal/netcfg (+ tests)
 ├── configs/network/       values.env (single source of truth), allocations.json
 ├── configs/validators/    public validator data: deposit_data.json, accounts.json, assignments,
 │                          deposits/<set>.json (validators added after genesis)
@@ -291,7 +291,6 @@ ksarovar/
 ├── network/nodeN/         runtime data and logs (el/, cl/, vc/, logs/)
 ├── contracts/             Solidity: guestbook example, KsarovarSignatures (ML-DSA verify library), Foundry tests
 ├── tests/e2e/             end-to-end scripts against the running network
-├── tests/wallet/          browser-wallet tests (WebAssembly in Node, extension in real Chrome)
 ├── deploy/                systemd units, nginx RPC proxy, per-server settings example
 ├── docs/guides/           step-by-step guides
 ├── docs/                  post-quantum design, wallet, architecture, operations, tokenomics, security, test report
@@ -309,12 +308,12 @@ ksarovar/
 * [03 – Add a validator](docs/guides/03-add-validator.md): stake 32 KSR and add validators to a running network
 * [04 – Add a node](docs/guides/04-add-node.md): add a node to a running network
 * [05 – Operations and troubleshooting](docs/guides/05-operations-and-troubleshooting.md): daily checks, restart rules, backups, common problems
-* [06 – Wallet](docs/guides/06-wallet.md): install the browser wallet, create or import an account, send KSR, use dapps
+* [06 – Wallet](docs/guides/06-wallet.md): install Ksarovar Wallet, create or import a wallet, send KSR, use dapps
 
 **Reference:**
 
 * [POST-QUANTUM.md](docs/POST-QUANTUM.md): why and how Ksarovar uses ML-DSA-44: research and sources, transaction format, fork rules, gas, precompiles, what is still classical, roadmap
-* [WALLET.md](docs/WALLET.md): the browser wallet: architecture, security model, dapp provider API, tests
+* [WALLET.md](docs/WALLET.md): Ksarovar Wallet (separate repository) from the chain's side: formats, security model, dapp provider API, tests
 * [ARCHITECTURE.md](docs/ARCHITECTURE.md): components, the execution/consensus genesis correspondence, every Geth modification and why
 * [OPERATIONS.md](docs/OPERATIONS.md): every script and flag: build, keys, genesis, running nodes, validator management, multi-server building blocks, wallets and tooling
 * [TOKENOMICS.md](docs/TOKENOMICS.md): supply accounting, fees, staking, rewards and penalties, and the open decisions

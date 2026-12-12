@@ -57,6 +57,7 @@ here: it signs with ECDSA, and the network rejects those.
 
 ## Gas price
 
-The base fee starts at 7 wei and follows EIP-1559. Nodes require a priority
+The base fee starts at 1 gwei at genesis and follows EIP-1559: on a quiet chain
+it falls to its floor of 7 wei. Nodes require a priority
 fee (tip) of at least 1 wei. Both wallets set the maximum fee to
 `2 × baseFee + tip` by default.

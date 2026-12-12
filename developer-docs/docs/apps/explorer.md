@@ -66,7 +66,7 @@ library, which is self-audited and has not been independently audited yet.
 ## Run it
 
 The explorer is plain static files (`index.html`, `css/`, `js/`, `assets/`).
-Get the `ksarovar-explorer` folder from the Ksarovar apps, then either:
+Get the `QuantumProofLedger-Explorer` folder (the explorer's repository), then either:
 
 ```bash
 node serve.js            # http://127.0.0.1:4321, no npm install needed

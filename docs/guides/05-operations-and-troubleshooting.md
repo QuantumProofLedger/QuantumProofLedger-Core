@@ -114,6 +114,7 @@ Do **not** run `init` on a validator node without keeping `network/nodeN/vc`.
 | el log: `Refusing too deep reorg` | Geth's default reorg limit (32) | `net.sh` already runs `--engine.maxreorgdepth 0`; restart the EL with the current script |
 | transaction stays pending | max priority fee 0, or a nonce gap | use a tip ≥ 1 wei; check `eth_getTransactionCount` pending vs latest |
 | `address already in use` | another program (or an old node) uses the port | `lsof -i :8545` (change ports in `values.env` if needed) |
+| prysmctl: `file already exists without proper 0600 permissions` | the project was copied or unpacked, which reset file modes (current `gen-genesis.sh` removes its old outputs first) | restore the modes: `find secrets -type d -exec chmod 700 {} +; find secrets -type f -exec chmod 600 {} +`, then run `gen-genesis.sh` again |
 | `cannot find GOROOT` / odd errors after `source scripts/env.sh` | the script was sourced from zsh | run scripts directly (`scripts/x.sh`) or inside `bash` |
 | computer very slow | 12+ programs on an 8 GB machine | use 16 GB, or run fewer nodes (`NODE_COUNT` before genesis) |
 | strange timing errors | the system clock is wrong | enable NTP (`timedatectl` on Linux) |

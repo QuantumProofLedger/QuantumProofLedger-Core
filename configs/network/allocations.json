@@ -6,6 +6,6 @@
     { "account": "node2",    "ksr": "1000",      "purpose": "node 2 operator" },
     { "account": "node3",    "ksr": "1000",      "purpose": "node 3 operator" },
     { "account": "node4",    "ksr": "1000",      "purpose": "node 4 operator" },
-    { "account": "dev",      "ksr": "10000",     "purpose": "developer account for Hardhat/Foundry/MetaMask testing" }
+    { "account": "dev",      "ksr": "10000",     "purpose": "developer account for ksr-wallet / Ksarovar Wallet testing (MetaMask cannot sign here)" }
   ]
 }

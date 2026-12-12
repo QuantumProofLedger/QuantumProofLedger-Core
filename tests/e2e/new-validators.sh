@@ -6,8 +6,11 @@
 # Passes when every validator of the given sets (configs/validators/deposits/<set>.json):
 #   1. appears in the beacon state (deposit processed),
 #   2. reaches active_ongoing,
-#   3. then gains balance over two epochs (it attests, so its validator client
-#      runs and the network accepts its duties),
+#   3. then is not penalised for its votes (it attests, so its validator client runs
+#      and the network accepts its duties). Rewards come from the beacon API
+#      (/eth/v1/beacon/rewards/attestations), not from balances: with 0x01
+#      credentials the excess above 32 KSR is swept to the execution layer
+#      within minutes on a small network, so the balance stays at 32 KSR,
 # and when every running node agrees on the finalized checkpoint.
 set -uo pipefail
 source "$(dirname "$0")/../../scripts/env.sh"
@@ -54,14 +57,22 @@ while (( $(date +%s) < end )); do
 done
 if (( ! all_active )); then bad "not all validators active within $TIMEOUT_MIN min"; log "$PASS passed, $FAIL failed"; exit 1; fi
 
-log "all active; measuring balances over two epochs"
-declare -a B0
-i=0; while read -r set pk; do read -r _ _ bal _ <<< "$(vstate "$pk")"; B0[$i]=$bal; i=$((i+1)); done <<< "$KEYS"
+log "all active; waiting two epochs, then reading attestation rewards"
+att_reward() { # validator-index epoch -> head+target+source+inactivity (gwei), or "?"
+  curl -s -m 5 -X POST -H 'content-type: application/json' --data "[\"$1\"]" "$API/eth/v1/beacon/rewards/attestations/$2" |
+    python3 -c 'import json,sys
+try: r=json.load(sys.stdin)["data"]["total_rewards"][0]; print(sum(int(r[k]) for k in ("head","target","source","inactivity")))
+except Exception: print("?")'; }
 /bin/sleep $(( 2 * EPOCH_SECS + 30 ))
-i=0; while read -r set pk; do
-  read -r idx _ bal _ <<< "$(vstate "$pk")"
-  if (( bal > B0[i] )); then ok "$set validator $idx earns rewards (+$(( bal - B0[i] )) gwei over 2 epochs)"; else bad "$set validator $idx balance did not grow (${B0[i]} -> $bal)"; fi
-  i=$((i+1))
+E=$(( $(head_epoch) - 2 ))
+while read -r set pk; do
+  read -r idx _ _ _ <<< "$(vstate "$pk")"
+  r=$(att_reward "$idx" "$E")
+  # A validator that misses its votes gets a negative reward. During an inactivity
+  # leak (no finality for 4+ epochs) correct votes earn exactly 0, so 0 also passes.
+  if [[ "$r" =~ ^[0-9]+$ ]] && (( r > 0 )); then ok "$set validator $idx attests and earns (+$r gwei of attestation rewards in epoch $E)"
+  elif [[ "$r" == 0 ]]; then ok "$set validator $idx attests (0 gwei in epoch $E: inactivity leak, correct votes earn nothing)"
+  else bad "$set validator $idx was penalised or not found in epoch $E ($r)"; fi
 done <<< "$KEYS"
 
 roots=$(for d in "$KSR_NETDIR"/node*/; do n=$(basename "$d" | sed 's/node//')

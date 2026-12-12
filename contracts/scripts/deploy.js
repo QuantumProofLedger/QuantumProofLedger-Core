@@ -5,7 +5,7 @@
 // transactions (docs/POST-QUANTUM.md). It still runs against Hardhat's local
 // in-process network. To deploy on Ksarovar, compile and then use:
 //   bin/ksr-wallet deploy --dev dev --artifact contracts/out/KsarovarGuestbook.sol/KsarovarGuestbook.json
-// or a dapp connected to the Ksarovar Wallet (docs/WALLET.md).
+// or a dapp connected to Ksarovar Wallet (QuantumProofLedger-Wallet; docs/WALLET.md).
 const hre = require("hardhat");
 
 async function main() {

@@ -71,7 +71,7 @@ a contract uses about **245,000 gas**. See
 
 | | Value |
 |---|---|
-| Base fee | EIP-1559; starts at 7 wei per gas on a fresh chain |
+| Base fee | EIP-1559, burned; 1 gwei at genesis, falling to a floor of 7 wei per gas on a quiet chain |
 | Minimum tip accepted by nodes | 1 wei per gas |
 | Wallet default fee cap | `2 × baseFee + tip` |
 | Wallet default tip | the node's `eth_maxPriorityFeePerGas`, at least 1 wei |

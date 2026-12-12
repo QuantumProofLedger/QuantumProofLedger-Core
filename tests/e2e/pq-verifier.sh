@@ -1,19 +1,27 @@
 #!/usr/bin/env bash
 # On-chain verification of Ksarovar Wallet message signatures.
 #
-#   tests/e2e/pq-verifier.sh [rpc-url]
+#   KSR_WALLET=/path/to/QuantumProofLedger-Wallet tests/e2e/pq-verifier.sh [rpc-url]
 #
 # Deploys contracts/src/KsarovarSignatures.sol:KsarovarSignatureVerifier with
-# ksr-wallet, signs messages with the browser wallet's WebAssembly core
-# (wallet/extension/core/ksr.wasm, the same code as ksr_signPersonalMessage),
+# ksr-wallet, signs messages with Ksarovar Wallet's own signing code
+# (src/lib/pq.js in the wallet repository, the code behind ksr_signPersonalMessage),
 # and checks the contract's verdicts through eth_call. Needs a running network,
-# a built wallet (scripts/build-wallet.sh) and node.
+# node 20+ and the wallet repository (KSR_WALLET; default: a sibling folder
+# named QuantumProofLedger-Wallet or QuantumProofLedger-Wallet-main).
 set -euo pipefail
 source "$(dirname "$0")/../../scripts/env.sh"
 export HOME="$KSR_TOOLCHAIN/home"
 cd "$KSR_ROOT"
 RPC="${1:-http://127.0.0.1:8545}"
 KEYS="$KSR_ROOT/secrets/devnet-private-keys.env"
+if [[ -z "${KSR_WALLET:-}" ]]; then
+  for d in "$KSR_ROOT/../QuantumProofLedger-Wallet" "$KSR_ROOT/../QuantumProofLedger-Wallet-main"; do
+    [[ -f "$d/src/lib/pq.js" ]] && KSR_WALLET="$d" && break
+  done
+fi
+[[ -f "${KSR_WALLET:-}/src/lib/pq.js" ]] || { echo "set KSR_WALLET to the QuantumProofLedger-Wallet folder" >&2; exit 2; }
+KSR_WALLET="$(cd "$KSR_WALLET" && pwd)"
 
 pass=0; fail=0
 expect() { # name got want
@@ -27,26 +35,19 @@ VERIFIER=$(bin/ksr-wallet deploy --dev dev --keys-file "$KEYS" --rpc "$RPC" --ar
   python3 -c 'import json,sys; print(json.load(sys.stdin)["contractAddress"])')
 expect "verifier deployed" "$( [[ "$VERIFIER" =~ ^0x[0-9a-fA-F]{40}$ ]] && echo yes )" yes
 
-echo "==> sign with the wallet core"
-SIGS=$(node - "$KEYS" <<'EOF'
-const fs = require('fs'), path = require('path');
-const ext = path.resolve('wallet/extension/core');
-require(path.join(ext, 'wasm_exec.js'));
+echo "==> sign with the wallet's code ($KSR_WALLET/src/lib/pq.js)"
+SIGS=$(node --input-type=module - "$KEYS" "$KSR_WALLET/src/lib/pq.js" <<'EOF'
+import fs from 'node:fs';
+import { pathToFileURL } from 'node:url';
+const { keyFromSeed, signPersonalMessage } = await import(pathToFileURL(process.argv[3]).href);
 const env = Object.fromEntries(fs.readFileSync(process.argv[2], 'utf8').split('\n')
   .map((l) => /^([A-Z0-9_]+)=(.*)$/.exec(l.trim())).filter(Boolean).map((m) => [m[1], m[2]]));
-(async () => {
-  const go = new Go();
-  const ready = new Promise((r) => (globalThis.__ksrCoreReady = r));
-  const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(ext, 'ksr.wasm')), go.importObject);
-  go.run(instance); await ready;
-  const msg = '0x' + Buffer.from('Login to example.ksr at block 1234').toString('hex');
-  const r = JSON.parse(ksrCore.signPersonalMessage(env.DEV_PQ_SEED, msg));
-  if (!r.ok) throw new Error(r.error);
-  const other = JSON.parse(ksrCore.signPersonalMessage(env.NODE1_PQ_SEED, msg)).result;
-  console.log(JSON.stringify({ msg, address: r.result.address, pk: r.result.publicKey, sig: r.result.signature,
-    otherAddress: other.address, otherPk: other.publicKey, otherSig: other.signature }));
-  process.exit(0);
-})().catch((e) => { console.error(e.message); process.exit(1); });
+const seed = (s) => (s.startsWith('0x') ? s : '0x' + s);
+const msg = '0x' + Buffer.from('Login to example.ksr at block 1234').toString('hex');
+const r = signPersonalMessage(keyFromSeed(seed(env.DEV_PQ_SEED)), msg);
+const other = signPersonalMessage(keyFromSeed(seed(env.NODE1_PQ_SEED)), msg);
+console.log(JSON.stringify({ msg, address: r.address, pk: r.publicKey, sig: r.signature,
+  otherAddress: other.address, otherPk: other.publicKey, otherSig: other.signature }));
 EOF
 )
 j() { python3 -c 'import json,sys; print(json.loads(sys.argv[1])[sys.argv[2]])' "$SIGS" "$1"; }

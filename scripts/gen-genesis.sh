@@ -76,6 +76,9 @@ ksr-genesis -env "$KSR_NET_ENV" -allocations "$KSR_ROOT/configs/network/allocati
   -deposits "$KSR_ROOT/configs/validators/deposit_data.json" \
   -timestamp "$GENESIS_TIME" -out "$EL/genesis.json"
 
+# prysmctl refuses to overwrite outputs that are not mode 0600 (e.g. after a copy
+# or checkout), so remove the previous ones: they are regenerated here.
+rm -f "$CL/genesis.ssz" "$CL/genesis.json"
 echo "==> Consensus genesis state (Prysm $(HOME="$KSR_TOOLCHAIN/home" prysmctl --version 2>&1 | head -1 | awk '{print $3}'))"
 HOME="$KSR_TOOLCHAIN/home" prysmctl testnet generate-genesis \
   --fork fulu \

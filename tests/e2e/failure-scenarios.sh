@@ -5,11 +5,17 @@
 #
 #   1. one whole node down (75% of stake online): finality must keep advancing;
 #      after restart the node must resync to the canonical head.
-#   2. validator-client downtime on one node: its validators lose balance while
-#      the others gain; after restart they earn rewards again.
+#   2. validator-client downtime on one node: its validators are penalised while
+#      the others earn; after restart they earn rewards again. Measured with the
+#      beacon rewards API, not balances: with 0x01 credentials the excess above
+#      32 KSR is swept to the execution layer every few minutes on a small network.
 #   3. two nodes down (50% online): blocks continue but finality must stop;
 #      after restart finality must resume.
+#
+#   tests/e2e/failure-scenarios.sh [1] [2] [3]     (default: all three)
 set -uo pipefail
+RUN="${*:-1 2 3}"
+want() { [[ " $RUN " == *" $1 "* ]]; }
 source "$(dirname "$0")/../../scripts/env.sh"
 source "$KSR_NET_ENV"
 NET="$KSR_ROOT/scripts/net.sh"
@@ -23,7 +29,13 @@ fin()  { api "$1" /eth/v1/beacon/states/head/finality_checkpoints | python3 -c '
 slot() { api "$1" /eth/v1/beacon/headers/head | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["header"]["message"]["slot"])' 2>/dev/null || echo -1; }
 elblock() { curl -s -m 5 -H 'content-type: application/json' --data '{"jsonrpc":"2.0","id":1,"method":"eth_blockNumber","params":[]}' "http://127.0.0.1:$(( EL_HTTP_PORT_BASE + ($1 - 1) * PORT_OFFSET ))" | python3 -c 'import json,sys; print(int(json.load(sys.stdin)["result"],16))' 2>/dev/null || echo -1; }
 elhash() { curl -s -m 5 -H 'content-type: application/json' --data "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"eth_getBlockByNumber\",\"params\":[\"$(printf '0x%x' "$2")\",false]}" "http://127.0.0.1:$(( EL_HTTP_PORT_BASE + ($1 - 1) * PORT_OFFSET ))" | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"]["hash"])' 2>/dev/null || echo none; }
-bal()  { api "$1" "/eth/v1/beacon/states/head/validator_balances?id=$2" | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"][0]["balance"])' 2>/dev/null || echo -1; }
+rew()  { # node validator-index epoch -> attestation reward head+target+source+inactivity (gwei)
+  curl -s -m 5 -X POST -H 'content-type: application/json' --data "[\"$2\"]" \
+    "http://127.0.0.1:$(( CL_GRPC_GATEWAY_PORT_BASE + ($1 - 1) * PORT_OFFSET ))/eth/v1/beacon/rewards/attestations/$3" |
+    python3 -c 'import json,sys
+try: r=json.load(sys.stdin)["data"]["total_rewards"][0]; print(sum(int(r[k]) for k in ("head","target","source","inactivity")))
+except Exception: print("x")'; }
+num() { [[ "$1" =~ ^-?[0-9]+$ ]]; }
 epoch_now() { echo $(( $(slot 1) / 32 )); }
 wait_epoch_boundary() { local e; e=$(epoch_now); while [[ $(epoch_now) -le $e ]]; do /bin/sleep 6; done; /bin/sleep 24; }  # +2 slots for processing
 wait_until() { local secs=$1; shift; local end=$(( $(date +%s) + secs )); while (( $(date +%s) < end )); do "$@" && return 0; /bin/sleep 10; done; return 1; }
@@ -34,6 +46,7 @@ wait_until $(( 6 * EPOCH_SECS )) baseline_final || { bad "network never finalize
 ok "baseline finality reached (finalized epoch $(fin 1))"
 
 # ---------------------------------------------------------------- scenario 1
+if want 1; then
 log "SCENARIO 1: stopping all of node4 (EL + CL + VC); 48/64 validators remain"
 F0=$(fin 1); S0=$(slot 1)
 "$NET" stop 4 >/dev/null
@@ -48,21 +61,28 @@ if wait_until 600 caught_up; then
   [[ "$(elhash 1 "$b")" == "$(elhash 4 "$b")" ]] && ok "node4 resynced: same block $b hash on node1 and node4" || bad "node4 on a different block hash at $b"
 else bad "node4 did not catch up within 10 min (node1 $(elblock 1), node4 $(elblock 4))"; fi
 
+fi
+
 # ---------------------------------------------------------------- scenario 2
+if want 2; then
 log "SCENARIO 2: validator downtime: stopping node3's validator client (validators 32..47)"
 wait_epoch_boundary
-A0=$(bal 1 0); D0=$(bal 1 32)
 "$NET" stop-vc 3 >/dev/null
-wait_epoch_boundary; wait_epoch_boundary
-A1=$(bal 1 0); D1=$(bal 1 32)
-log "validator 0 (online):  $A0 -> $A1 gwei; validator 32 (offline): $D0 -> $D1 gwei"
-[[ $D1 -lt $D0 ]] && ok "offline validator 32 was penalised ($(( D1 - D0 )) gwei)" || bad "offline validator not penalised ($D0 -> $D1)"
-[[ $A1 -gt $A0 ]] && ok "online validator 0 earned rewards (+$(( A1 - A0 )) gwei)" || bad "online validator did not earn ($A0 -> $A1)"
+E=$(( $(epoch_now) + 1 ))       # first epoch with node3's validators offline from its start
+wait_epoch_boundary; wait_epoch_boundary; wait_epoch_boundary
+A=$(rew 1 0 "$E"); D=$(rew 1 32 "$E")
+log "epoch $E attestation rewards: validator 0 (online) $A gwei, validator 32 (offline) $D gwei"
+num "$D" && (( D < 0 )) && ok "offline validator 32 was penalised ($D gwei in epoch $E)" || bad "offline validator not penalised ($D)"
+num "$A" && (( A > 0 )) && ok "online validator 0 earned rewards (+$A gwei in epoch $E)" || bad "online validator did not earn ($A)"
 "$NET" start-vc 3 >/dev/null
-wait_epoch_boundary; D2=$(bal 1 32); wait_epoch_boundary; D3=$(bal 1 32)
-[[ $D3 -gt $D2 ]] && ok "validator 32 earns again after restart ($D2 -> $D3)" || bad "validator 32 not earning after restart ($D2 -> $D3)"
+E=$(( $(epoch_now) + 1 ))       # first full epoch after the restart
+wait_epoch_boundary; wait_epoch_boundary; wait_epoch_boundary
+D=$(rew 1 32 "$E")
+num "$D" && (( D > 0 )) && ok "validator 32 earns again after restart (+$D gwei in epoch $E)" || bad "validator 32 not earning after restart ($D)"
+fi
 
 # ---------------------------------------------------------------- scenario 3
+if want 3; then
 log "SCENARIO 3: stopping node3 and node4 entirely (32/64 validators, 50% online)"
 F0=$(fin 1); S0=$(slot 1)
 "$NET" stop 3 4 >/dev/null
@@ -79,6 +99,7 @@ for n in 2 3 4; do
      "$(api "$n" /eth/v1/beacon/states/head/finality_checkpoints | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["finalized"]["root"])')" ]] \
     && ok "node$n agrees on the finalized checkpoint" || bad "node$n disagrees on the finalized checkpoint"
 done
+fi
 
 log "$PASS passed, $FAIL failed"
 "$NET" status

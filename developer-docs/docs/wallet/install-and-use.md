@@ -30,20 +30,14 @@ audited.
 
 The wallet is a plain folder of files: there is nothing to build.
 
-1. Get the `ksarovar-wallet` folder from the Ksarovar apps.
+1. Get the `QuantumProofLedger-Wallet` folder (the wallet's repository).
 2. Open `chrome://extensions` (Brave: `brave://extensions`, Edge: `edge://extensions`).
 3. Turn on **Developer mode** (top right).
-4. Click **Load unpacked** and choose the `ksarovar-wallet` folder.
+4. Click **Load unpacked** and choose the `QuantumProofLedger-Wallet` folder.
 5. Click the puzzle icon in the toolbar and pin **Ksarovar Wallet**.
 
 A welcome tab opens. After you update the files, click the reload arrow on the
 extension's card, then reload any open dapp pages.
-
-:::note Install only one Ksarovar wallet
-The node source also contains a minimal reference wallet (`wallet/extension`,
-version 0.1.0: one account, seed only). It offers the same dapp API and uses
-the same `window.ksarovar` name, so install one or the other, not both.
-:::
 
 ## Create a wallet
 

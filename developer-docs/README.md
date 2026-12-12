@@ -14,14 +14,14 @@ Node.js 20 or newer.
 ```bash
 cd developer-docs
 npm install
-npm start            # http://localhost:3000, reloads on save
+npm start            # http://localhost:3100, reloads on save (3000 is the faucet)
 ```
 
 ## Build
 
 ```bash
 npm run build        # writes build/
-npm run serve        # preview build/ at http://localhost:3000
+npm run serve        # preview build/ at http://localhost:3100
 ```
 
 The build fails on broken links, broken anchors and broken Markdown links

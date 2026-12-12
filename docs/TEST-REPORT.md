@@ -2,7 +2,7 @@
 
 > **Two generations of the network are covered here.** §1–§10 (2026-12-04)
 > describe the original network, which used Ethereum's ECDSA transactions.
-> §11–§13 (2026-12-05) describe the current network after the switch to
+> §11–§13 (2026-12-05) and §14 (2026-12-12) describe the current network after the switch to
 > post-quantum ML-DSA-44 transactions ([POST-QUANTUM.md](POST-QUANTUM.md)),
 > with a new genesis, and the browser wallet ([WALLET.md](WALLET.md)). Where
 > §1–§10 mention ECDSA signing, MetaMask, `forge create`, Hardhat deployment or
@@ -203,7 +203,7 @@ time 1796461420, 64 validators, `postQuantumTime: 0`. `ksr-check`: 23/23.
 | New: `core/txpool`, `legacypool` (type rules before/after the fork), `internal/ethapi` (RPC fields; no plain `signature`/`publicKey` field), `eth/gasestimator` (exact 92,712), `params` (fork config, compatibility) | pass |
 | Affected packages re-run after the last change: `crypto/pqsig`, `core/types`, `core/vm`, `core/txpool/...` (5 packages), `eth/gasestimator`, `internal/ethapi`, `params`, `core`, `cmd/geth` | 13/13 pass; `gofmt` and `go vet` clean |
 | Full upstream suite (geth, earlier in the day) | 75 packages pass, 3 fail, none caused by the change: `rpc` IPC test (socket path too long with the test temp directory; passes with a short path), a `snap` sync test (load-related; passes alone), `eth/fetcher` `TestBlobFetcherPartialDelivery` (also fails on the unmodified upstream source) |
-| Tools (`tools/...`, incl. `pqkeystore`, `ksr-wallet`, `walletcore`) | pass |
+| Tools (`tools/...`, incl. `pqkeystore`, `ksr-wallet`) | pass |
 | Solidity (`forge test`): guestbook (3) + `KsarovarSignatures` (7) | 10/10 pass |
 
 ### 11.2 Gas benchmarks (devnet stopped)
@@ -242,19 +242,16 @@ Evidence: `tests/e2e/results-rpc-contracts-pq-2026-12-05.log`,
 | ethers.js rejected every Ksarovar transaction ("invalid raw signature length"): it parses an RPC field named `signature` as an ECDSA signature | RPC/JSON fields renamed to `pqPublicKey` / `pqSignature`; a regression test asserts the plain names are absent |
 | The e2e transfer check was racy: the recipient (node2's operator address) also receives validator withdrawals | the test sends to a fresh random address |
 
-## 12. Browser wallet (2026-12-05)
+## 12. Browser wallet
 
-Google Chrome 159 (headless) driven over the DevTools protocol, against the
-live devnet of §11. Details of each suite: [WALLET.md](WALLET.md) §6.
-
-| Suite | Result |
-|---|---|
-| `walletcore` Go tests, native and compiled to WebAssembly (run under Node 20) | 6/6 pass in both: byte-for-byte agreement with `core/types`, chain binding, 16 malformed inputs, seed formats, message signatures checked by the 0x12 precompile code, context separation, keystore |
-| `tests/wallet/wasm-core.test.cjs` (the built `ksr.wasm` in Node) | **32/32**: module loads in ~60 ms; a real `ksr-keygen` keystore (scrypt N=2¹⁸) decrypts in ~1 s; error handling never kills the module; a transaction signed by the module was accepted by the devnet with the same hash (status 1, 92,712 gas); replay and a chain-1 transaction refused; message signature valid in the precompile, tampered invalid |
-| `tests/wallet/browser.test.cjs` with ethers v6.12.1 | **85/85**. Popup: password rules, account creation (~1.8 s incl. scrypt and self-check), seed backup gate, no plaintext seed in `chrome.storage.local`, key only in `chrome.storage.session`, lock/unlock with wrong and right passwords, send 1.25 KSR (mined, type `0x10`, exact amount). Dapp: provider injected, EIP-6963 announced, read calls, `eth_accounts` empty before connecting, `eth_sendTransaction` before connecting → 4100, page cannot call internal methods → 4200, `personal_sign` → 4200, chain switch 1 → 4902, connect rejected → 4001 and approved, `accountsChanged`, transfer, rejected and closed approval windows → 4001 with no nonce change, contract deployment and call, node error (insufficient funds) passed through, `ksr_signPersonalMessage` verified by the precompile and `ksr_verifyPersonalMessage`, signing for another account → 4100. **ethers v6:** `BrowserProvider` + `getSigner`, `sendTransaction` + `wait`, `ContractFactory.deploy`, contract write with event decoding and read, `signMessage` refused with 4200. Service-worker restart (stays unlocked, signs again), lock while connected (`accountsChanged []`, unlock in the approval window), chain-ID mismatch → 4902 with nothing signed, disconnect, keystore export opened by the `ksr-wallet` CLI, seed reveal needs the password, wallet removal, import of the `ksr-keygen` dev keystore. Without `KSR_ETHERS_UMD`: 79 checks. |
-| Screenshots of the main screens (welcome, balance, review, transaction and message approvals) | checked by eye in dark mode (the colour scheme the headless browser used); light mode not checked |
-
-Evidence: `tests/wallet/results-wallet-2026-12-05.log`.
+The browser wallet is no longer part of this repository. Ksarovar Wallet lives
+in its own repository, `QuantumProofLedger-Wallet`, and is tested there
+(`npm test`: 43 checks in real Chrome against the running devnet, see
+[WALLET.md](WALLET.md) §6). Its message signatures are also checked on chain
+from here by `tests/e2e/pq-verifier.sh`, which now signs with the wallet's own
+code (`src/lib/pq.js`). The earlier in-repository wallet (`wallet/extension`,
+its WebAssembly core `tools/cmd/ksr-wallet-wasm` and `tools/internal/walletcore`,
+and `tests/wallet/`) was removed, together with its 2026-12-05 results.
 
 ## 13. Not tested (current network)
 
@@ -265,3 +262,47 @@ Evidence: `tests/wallet/results-wallet-2026-12-05.log`.
 * Long-running stability, load (blocks full of 3.8 KB transactions), multi-machine deployment.
 * Voluntary exits, slashing and EIP-7002 exit requests from a post-quantum withdrawal address.
 * Recovery from a whole-network outage other than a new genesis (§7 still applies).
+
+## 14. Full-stack re-test (2026-12-12)
+
+Environment: macOS 27.2 on an Apple M2 (arm64, 8 GB), **native darwin-arm64**
+builds this time (Go 1.27.4, Prysm v7.3.2, Foundry v1.10.1, all from
+`scripts/install-deps.sh` with pinned SHA-256), Node.js 20.19, Google Chrome.
+Client `ksarovar/v1.17.11-stable-ksr0.1.0`. This run follows the removal of the
+in-repository wallet: the browser wallet is the separate `QuantumProofLedger-Wallet`.
+
+**Network.** New genesis from the existing keys: genesis time 1797058431,
+EL genesis `0x0fb407cb…74306a`, 64 validators; `ksr-check` **23/23**. 4 nodes
+(12 processes) on one machine, 3 EL + 3 CL peers each.
+
+| Check | Result |
+|---|---|
+| Go tools: `go vet`, `go test ./...` (ksr-genesis, ksr-p2pkeys, ksr-wallet, netcfg, pqkeystore) | pass; `go mod tidy` leaves `go.mod`/`go.sum` unchanged after the wallet removal |
+| Node packages: `crypto/pqsig`, `core/types`, `core/vm`, `core/txpool/...`, `eth/gasestimator`, `internal/ethapi`, `params` | pass |
+| Solidity (`forge test`): guestbook (3) + `KsarovarSignatures` (7) | **10/10** |
+| `tests/e2e/rpc-contracts.sh` | **43/43** (transfer 92,712 gas, 3,788-byte type `0x10` transaction propagated to all nodes, ECDSA and tampered transactions rejected, guestbook deployed and called, precompile `0x12`) |
+| `tests/e2e/pq-verifier.sh` (signs with the wallet's `src/lib/pq.js`) | **9/9** |
+| `tests/e2e/accounting.py` | 4/4 operator balances exact |
+| `ksr-wallet` CLI: `new`, `address`, `pubkey`, `send` (from `--dev` and from a keystore), `sign-tx`, `sign-message` | pass |
+| **Finality** | epoch 2 finalized, epoch 3 justified at slot 128 on all 4 nodes |
+| Validator deposit (`deposit.sh` + `import-validators.sh pqtest 1`) | type `0x10` deposit in block 29; validator 64 `active_ongoing` at epoch 11; `tests/e2e/new-validators.sh` **4/4** (attestation reward +860,210 gwei in epoch 17) |
+| `tests/e2e/failure-scenarios.sh` | scenario 1 (node4 down: finality 2 → 4, resync to the same block hash) pass; scenario 3 (50% offline: finality stalled 9 → 9, blocks continued, resumed 9 → 14, all nodes agree) pass; scenario 2 failed one balance-based check (see defects), then passed **4/4** after the fix (`failure-scenarios.sh 2`: offline validator 32 −887,520 gwei and online validator 0 +850,652 gwei in epoch 18; validator 32 +1,198,152 gwei in epoch 21 after restart). All 4 nodes finalized epoch 21 at the end |
+
+**Apps against this network** (local ports; 4321 and 3000 were taken by other
+programs on this machine, so the explorer ran on 4331 and the faucet on 3010):
+
+| App | Result |
+|---|---|
+| Ksarovar Wallet (`npm test`, real Chrome) | **43/43**: onboarding, 24-word phrase, storage checks, `ksr-keygen` keystore import, popup send (type `0x10`, 92,712 gas), dapp connect/reject/close, message signature accepted by precompile `0x12`, ECDSA refused (4200), lock/unlock, keystore export opened by `ksr-wallet`, faucet "Use wallet" + `claim()`, removal |
+| Ksarovar Faucet (`npm run deploy`, `npm test`) | contract deployed and funded; **10/10** (payout type `0x10`, cooldown enforced by the contract, JS-signed transfer, direct `claim()`) |
+| Ksarovar Explorer (headless Chrome) | dashboard, block, transaction, address and `#/quantum` pages render; the transaction page re-verified the ML-DSA-44 signature in the browser and matched `keccak256(publicKey)[12:]` to the sender |
+| Developer docs (`npm run build`, served on 3100) | build passes with broken links and anchors set to fail; every docs link from the website returns 200 |
+| Website (`node build.mjs`, served on 3200) | 5 pages, sitemap, robots, bundled whitepaper PDF: 200; unknown page: 404 |
+
+**Defects found and fixed in this run.**
+
+| Defect | Fix |
+|---|---|
+| `gen-genesis.sh` stopped with prysmctl `file already exists without proper 0600 permissions` after the project was copied (file modes reset) | the script removes its previous CL outputs before calling prysmctl; `secrets/` modes restored to 0700/0600; troubleshooting row added to guide 05 |
+| `failure-scenarios.sh` scenario 2 and `new-validators.sh` judged rewards from balances. With 0x01 credentials and only 65 validators, the excess above 32 KSR is swept to the execution layer every minute or so, so an online validator's balance can shrink (validator 0: 32.000002088 → 32.000000696 KSR) and a new validator stays at exactly 32 KSR | both scripts read `/eth/v1/beacon/rewards/attestations`; `new-validators.sh` also accepts 0 during an inactivity leak (correct votes earn nothing then; missed votes are negative). `failure-scenarios.sh` takes scenario numbers (`[1] [2] [3]`) |
+| Wallet's built-in devnet pointed its explorer and faucet links at a remote URL | now `http://127.0.0.1:4321` and `http://127.0.0.1:3000`, as documented |
