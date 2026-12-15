@@ -43,6 +43,23 @@ receipt() { # wait for and print a receipt (raw JSON-RPC result)
   echo '{}'
 }
 
+# Right after genesis there are no blocks yet, and a node ignores gossiped
+# transactions until it has synced its first blocks. Wait until every node has
+# imported block 2 (at most 3 minutes) so the checks below measure the network,
+# not its start-up.
+for _ in $(seq 1 90); do
+  ready=1
+  for n in $(seq 1 "$NODES"); do
+    bn=$(raw "http://127.0.0.1:$(nodeport "$n")" eth_blockNumber | python3 -c 'import json,sys
+try: print(int(json.load(sys.stdin)["result"], 16))
+except Exception: print(0)')
+    [[ $bn -ge 2 ]] || { ready=0; break; }
+  done
+  [[ $ready -eq 1 ]] && break
+  /bin/sleep 2
+done
+[[ $ready -eq 1 ]] || echo "  (warning: not every node reached block 2 within 3 minutes)"
+
 echo "RPC identity and basics (node1, HTTP)"
 expect "eth_chainId"        "$(raw "$RPC" eth_chainId | field)" "0x22c1"
 expect "net_version"        "$(raw "$RPC" net_version | field)" "$CHAIN_ID"

@@ -140,10 +140,12 @@ curl -s -H 'content-type: application/json' \
 ```
 
 Run the end-to-end tests (RPC, post-quantum transactions, ECDSA rejection,
-contract deployment and calls):
+contract deployment and calls), then check that every connection between the
+nodes uses the hybrid post-quantum key exchange:
 
 ```bash
 tests/e2e/rpc-contracts.sh
+tests/e2e/pq-p2p.sh
 ```
 
 ## Endpoints
@@ -172,12 +174,12 @@ scripts/net.sh start           # start again
 scripts/net.sh logs 2 cl       # follow node 2's beacon log (el | cl | vc); Ctrl-C to quit
 ```
 
-:::warning Restart quickly
-If **all** nodes are stopped for more than about 5 minutes, the network may
-be unable to continue: every beacon node restarts from an older checkpoint,
-and none of them can supply the newer blocks to the others. To pause for
-longer, keep one node running (`scripts/net.sh stop 2 3 4`). If it happens,
-reset the chain (below).
+:::warning Keep one node running
+If **all** nodes are stopped, even for a few seconds, the network may be
+unable to continue: every beacon node restarts from an older checkpoint, and
+none of them can supply the newer blocks to the others (it happened in testing
+after a 10-second restart). To pause, keep one node running
+(`scripts/net.sh stop 2 3 4`). If it happens, reset the chain (below).
 :::
 
 **Reset** (a brand-new chain with the same keys; erases all blocks, balances

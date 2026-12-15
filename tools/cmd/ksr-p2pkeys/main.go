@@ -2,7 +2,11 @@
 // nodes so that peer addresses are known in advance and survive restarts:
 //
 //   - execution layer: devp2p node key -> enode URL
-//   - consensus layer: libp2p secp256k1 key -> peer ID / multiaddr
+//   - consensus layer: libp2p secp256k1 key -> peer ID / multiaddrs (TCP and QUIC)
+//
+// Nodes dial each other's consensus layer over QUIC by default: QUIC runs on
+// TLS 1.3, whose key exchange is the hybrid X25519MLKEM768 (post-quantum), while
+// libp2p over TCP uses Noise with classical X25519 only (Phase 2a).
 //
 // Private keys go to <secrets>/p2p/nodeN/ (0600); the public peer table goes to
 // configs/generated/p2p.json. Use -node nodeN to add one node to an existing
@@ -31,6 +35,9 @@ type Peer struct {
 	Enode       string `json:"enode"`
 	CLPeerID    string `json:"cl_peer_id"`
 	CLMultiaddr string `json:"cl_multiaddr"`
+	// CLMultiaddrQUIC is the QUIC (TLS 1.3, hybrid X25519MLKEM768) address;
+	// empty when the network values do not set CL_P2P_QUIC_PORT_BASE.
+	CLMultiaddrQUIC string `json:"cl_multiaddr_quic,omitempty"`
 }
 
 func main() {
@@ -89,6 +96,7 @@ func run(envPath, secrets, out, host, node string, index uint64) error {
 	if err != nil {
 		return err
 	}
+	quicBase, _ := env.Uint("CL_P2P_QUIC_PORT_BASE") // optional; 0 = no QUIC address
 	peers := map[string]Peer{}
 	var todo []string
 	idx := map[string]uint64{}
@@ -118,13 +126,20 @@ func run(envPath, secrets, out, host, node string, index uint64) error {
 		todo, idx[node] = []string{node}, index
 	}
 	for _, name := range todo {
+		quicPort := 0
+		if quicBase > 0 {
+			quicPort = int(quicBase + (idx[name]-1)*offset)
+		}
 		p, err := makePeer(filepath.Join(secrets, "p2p", name), host,
-			int(elBase+(idx[name]-1)*offset), int(clBase+(idx[name]-1)*offset))
+			int(elBase+(idx[name]-1)*offset), int(clBase+(idx[name]-1)*offset), quicPort)
 		if err != nil {
 			return fmt.Errorf("%s: %v", name, err)
 		}
 		peers[name] = p
 		fmt.Printf("%s  %s\n       %s\n", name, p.Enode, p.CLMultiaddr)
+		if p.CLMultiaddrQUIC != "" {
+			fmt.Printf("       %s\n", p.CLMultiaddrQUIC)
+		}
 	}
 	raw, _ := json.MarshalIndent(peers, "", "  ")
 	return os.WriteFile(out, append(raw, '\n'), 0o644)
@@ -132,8 +147,9 @@ func run(envPath, secrets, out, host, node string, index uint64) error {
 
 // makePeer loads (or creates on first use) the node's two P2P keys in dir and
 // returns its public addresses. Existing keys are never replaced, so re-running
-// with a new -host only changes the address, not the identity.
-func makePeer(dir, host string, elPort, clPort int) (Peer, error) {
+// with a new -host only changes the address, not the identity. quicPort 0 means
+// no QUIC address.
+func makePeer(dir, host string, elPort, clPort, quicPort int) (Peer, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return Peer{}, err
 	}
@@ -147,11 +163,15 @@ func makePeer(dir, host string, elPort, clPort int) (Peer, error) {
 	}
 	en := enode.NewV4(&elKey.PublicKey, net.ParseIP(host), elPort, elPort)
 	pid := LibP2PPeerID(&clKey.PublicKey)
-	return Peer{
+	p := Peer{
 		Enode:       en.URLv4(),
 		CLPeerID:    pid,
 		CLMultiaddr: fmt.Sprintf("/ip4/%s/tcp/%d/p2p/%s", host, clPort, pid),
-	}, nil
+	}
+	if quicPort > 0 {
+		p.CLMultiaddrQUIC = fmt.Sprintf("/ip4/%s/udp/%d/quic-v1/p2p/%s", host, quicPort, pid)
+	}
+	return p, nil
 }
 
 // LibP2PPeerID derives the libp2p peer ID of a secp256k1 public key:

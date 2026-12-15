@@ -20,13 +20,13 @@ flowchart LR
         CL --- VC
     end
     EL <-->|"P2P 30303/tcp"| P1["other nodes"]
-    CL <-->|"P2P 13000/tcp, 13100/udp"| P2["other nodes"]
+    CL <-->|"P2P 13100/udp (QUIC)"| P2["other nodes"]
 ```
 
 | Component | Role |
 |---|---|
 | `ksarovar` (execution client) | Verifies ML-DSA-44 transactions, runs the EVM, stores state, serves JSON-RPC. All Ksarovar changes live here. |
-| `beacon-chain` (Prysm) | Proof-of-stake consensus: fork choice, finality. Unchanged Prysm. |
+| `beacon-chain` (Prysm) | Proof-of-stake consensus: fork choice, finality. Unchanged Prysm; Ksarovar nodes connect to each other over QUIC. |
 | `validator` (Prysm, optional) | Signs blocks and attestations for staked validators. |
 
 A node without a validator client is a **full node**: it verifies every block
@@ -45,8 +45,9 @@ and serves RPC.
 
 | Port | Service | Expose? |
 |---|---|---|
-| 30303/tcp | execution P2P | to other nodes |
-| 13000/tcp, 13100/udp | consensus P2P | to other nodes |
+| 30303/tcp | execution P2P (hybrid post-quantum key exchange) | to other nodes |
+| 13100/udp | consensus P2P over QUIC (hybrid post-quantum TLS 1.3) | to other nodes |
+| 13000/tcp | consensus P2P over TCP (classical; only with `CL_PEER_TRANSPORT=tcp`) | only if used |
 | 8545 / 8546 | JSON-RPC HTTP / WebSocket | localhost only; publish through a reverse proxy (below) |
 | 8551 | Engine API (execution ↔ consensus) | **never** |
 | 4000 | Prysm gRPC (beacon ↔ validator) | **never** |
@@ -99,9 +100,9 @@ indexers and explorers.
 
 ## Operating rules
 
-* **Restart one node at a time.** If all nodes of a small network stop for
-  more than a few minutes, the beacon nodes can restart from an old
-  checkpoint and fail to continue.
+* **Restart one node at a time.** If all nodes of a small network stop, even
+  for a few seconds, the beacon nodes can restart from an old checkpoint and
+  fail to continue.
 * Keep at least **two thirds of the stake online**. Below that, blocks are
   still produced but nothing is finalized.
 * Back up `secrets/` offline (especially validator mnemonics), never to the

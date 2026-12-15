@@ -12,10 +12,10 @@
 		"berlinBlock": 0,
 		"londonBlock": 0,
 		"mergeNetsplitBlock": 0,
-		"shanghaiTime": 1797058431,
-		"cancunTime": 1797058431,
-		"pragueTime": 1797058431,
-		"osakaTime": 1797058431,
+		"shanghaiTime": 1797073002,
+		"cancunTime": 1797073002,
+		"pragueTime": 1797073002,
+		"osakaTime": 1797073002,
 		"terminalTotalDifficulty": 0,
 		"depositContractAddress": "0x00000000219ab540356cbb839cbe05303d7705fa",
 		"blobSchedule": {
@@ -32,7 +32,7 @@
 		}
 	},
 	"nonce": "0x0",
-	"timestamp": "0x6b1cef7f",
+	"timestamp": "0x6b1d286a",
 	"extraData": "0x6b7361726f766172",
 	"gasLimit": "0x3938700",
 	"difficulty": "0x0",

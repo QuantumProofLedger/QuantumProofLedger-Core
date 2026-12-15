@@ -21,7 +21,7 @@ Ethereum's proof-of-stake consensus with finality.
 :::caution Development status
 Ksarovar runs today as a **development network**. The node changes and the
 wallet have been tested end to end, but they have **not been externally
-audited**, and validator and peer-to-peer cryptography is still classical. Do
+audited**, and validator signatures and node identities are still classical. Do
 not hold significant value on Ksarovar yet. See [Security](security.md) and
 the [Roadmap](roadmap.md).
 :::

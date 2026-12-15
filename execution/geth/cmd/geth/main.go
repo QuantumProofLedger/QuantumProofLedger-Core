@@ -121,6 +121,7 @@ var (
 		utils.MinerPendingFeeRecipientFlag,
 		utils.NATFlag,
 		utils.NoDiscoverFlag,
+		utils.RLPxAllowClassicalFlag,
 		utils.DiscoveryV4Flag,
 		utils.DiscoveryV5Flag,
 		utils.NetrestrictFlag,

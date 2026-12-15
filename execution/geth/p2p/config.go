@@ -52,6 +52,11 @@ type Config struct {
 	// Disabling is useful for protocol debugging (manual topology).
 	NoDiscovery bool
 
+	// AllowClassicalHandshake accepts peers that do not complete the Ksarovar
+	// hybrid post-quantum (secp256k1 + ML-KEM-768) RLPx handshake. Leave it
+	// off except during a rolling upgrade.
+	AllowClassicalHandshake bool `toml:",omitempty"`
+
 	// DiscoveryV4 specifies whether V4 discovery should be started.
 	DiscoveryV4 bool `toml:",omitempty"`
 

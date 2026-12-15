@@ -556,6 +556,7 @@ type PeerInfo struct {
 		Inbound       bool   `json:"inbound"`
 		Trusted       bool   `json:"trusted"`
 		Static        bool   `json:"static"`
+		PostQuantum   bool   `json:"postQuantum"` // Ksarovar: hybrid ML-KEM-768 RLPx session
 	} `json:"network"`
 	Protocols map[string]interface{} `json:"protocols"` // Sub-protocol specific metadata fields
 }
@@ -583,6 +584,9 @@ func (p *Peer) Info() *PeerInfo {
 	info.Network.Inbound = p.rw.is(inboundConn)
 	info.Network.Trusted = p.rw.is(trustedConn)
 	info.Network.Static = p.rw.is(staticDialedConn)
+	if t, ok := p.rw.transport.(*rlpxTransport); ok {
+		info.Network.PostQuantum = t.conn.PostQuantum()
+	}
 
 	// Gather all the running protocol infos
 	for _, proto := range p.running {

@@ -258,8 +258,9 @@ Code: [`tools/internal/pqkeystore`](../tools/internal/pqkeystore/pqkeystore.go).
 | Part | Algorithm | Risk | Plan |
 |---|---|---|---|
 | Validator signatures (attestations, blocks) | BLS12-381 | A quantum attacker could forge validator votes. Needs a fork of the consensus client, not the execution client. | Phase 3: follow Ethereum's Lean consensus (hash-based leanSig + aggregation), or fork Prysm. Large project. |
-| Execution P2P (devp2p RLPx handshake, node IDs) | secp256k1 ECIES / ECDH | Recorded traffic could be decrypted later; node identities could be impersonated. No funds at risk. | Phase 2: hybrid X25519 + ML-KEM-768 key exchange, ML-DSA node identities. |
-| Consensus P2P (libp2p noise, peer IDs) | secp256k1 / X25519 | Same as above. | Phase 2, together with libp2p upstream. |
+| Execution P2P key exchange (devp2p RLPx) | secp256k1 ECDH **+ ML-KEM-768** | Recorded traffic stays secret unless both are broken. | **done (Phase 2a, §12)** |
+| Consensus P2P key exchange (libp2p) | QUIC / TLS 1.3 **X25519 + ML-KEM-768** between Ksarovar nodes | Prysm still accepts classical connections (TCP/Noise, X25519) from other software; see §12.2. | **done (Phase 2a, §12)**; enforcement needs a Prysm fork |
+| P2P node identities (enode / ENR keys, libp2p peer IDs) | secp256k1 | A quantum attacker could impersonate a node while connecting (an active attack). No funds at risk. | Phase 2b: ML-DSA node identities. |
 | Engine API between EL and CL | HMAC-SHA256 JWT | Symmetric; quantum-safe with a 256-bit secret. | none needed |
 | KZG commitments (blobs) | BLS12-381 pairing | Blob transactions are disabled anyway (type 3 is ECDSA-signed). | Revisit with a hash-based data-availability design. |
 | Withdrawal credentials | 0x01 = execution address | The address is now an ML-DSA address, so withdrawals go to a post-quantum account. | done |
@@ -290,10 +291,97 @@ None of the Ethereum drafts was scheduled for a fork at the time of writing.
 |---|---|---|
 | 1 | ML-DSA-44 transactions and addresses, ECDSA rejected, ML-DSA-44/65/87 precompiles, keystores, CLI and browser wallets (Ksarovar Wallet 1.0), browser-only explorer, contract-based faucet, developer docs, whitepaper | **done** (2026-12-05) |
 | 1b | Hardening and public testnet: external audit of the fork, wallet and contracts, then a bug bounty; re-benchmark gas on production hardware; multi-server, long-running and failure testing; public testnet with RPC, explorer and faucet; version bump (go-ethereum, Prysm, `ksr0.2.0`); final token economics | next |
-| 2 | Hybrid post-quantum P2P handshakes: X25519 + ML-KEM-768, ML-DSA node identities (EL devp2p, CL libp2p) | research |
+| 2 | Post-quantum networking. **2a** hybrid key exchange: secp256k1 + ML-KEM-768 RLPx handshake (EL devp2p), libp2p over QUIC with TLS 1.3 X25519 + ML-KEM-768 (CL), §12. **2b** ML-DSA node identities, ENR and discovery (EL), ML-DSA peer IDs (CL) | **2a done** (2026-12-12), 2b research |
 | 3 | Post-quantum validator signatures (Lean consensus or a Prysm fork) | research, large |
 | 4 | Data availability without KZG, then re-enable blobs | research |
 
 The same phases appear in the developer docs (`docs/roadmap.md`), the website
 roadmap, the whitepaper (§09) and the future-scope backlog (`06-protocol-roadmap.md`).
 Change them together.
+
+## 12. Post-quantum key exchange between nodes (Phase 2a)
+
+Nodes agree on a session key every time they connect. Anyone who records that
+traffic today and can later break the classical key exchange (a quantum
+computer running Shor's algorithm) could decrypt it. Phase 2a makes that key
+exchange hybrid on both layers: the session keys stay secret unless **both** the
+classical algorithm and ML-KEM-768 (FIPS 203) are broken. No funds were ever at
+risk here: transactions are signed with ML-DSA-44 regardless.
+
+### 12.1 Execution layer: hybrid RLPx handshake
+
+The RLPx handshake keeps its two messages; the ML-KEM values ride in them, so a
+connection needs no extra round trip:
+
+```
+auth      initiator -> recipient   ...RLPx v4 fields..., version 5, ML-KEM-768 encapsulation key (1,184 bytes)
+auth-ack  recipient -> initiator   ...RLPx v4 fields..., version 5, ML-KEM-768 ciphertext (1,088 bytes)
+
+secret = keccak256("ksarovar/rlpx/hybrid/v1" || ecdhe || mlkem || keccak256(ek) || keccak256(ct))
+```
+
+* `secret` replaces the ephemeral secp256k1 ECDH secret in the RLPx key
+  schedule; everything after it (AES-CTR keys, MACs, framing) is unchanged.
+  The classical half stays secp256k1 because RLPx node keys are secp256k1.
+* The ML-KEM value is the first EIP-8 extra list element, which RLPx
+  implementations without this change ignore. Worst-case sizes are 1,669 bytes
+  (auth) and 1,506 bytes (auth-ack), inside the 2,048-byte limit every
+  implementation applies.
+* **Policy:** a Ksarovar node refuses a peer that does not complete the hybrid
+  exchange (`peer did not complete the hybrid post-quantum (ML-KEM-768)
+  handshake`). `--rlpx.allowclassical` accepts such peers; use it only during an
+  upgrade (§12.4).
+* `admin_peers` shows `"postQuantum": true` for every hybrid connection.
+* Code: [`p2p/rlpx/rlpx_ksarovar.go`](../execution/geth/p2p/rlpx/rlpx_ksarovar.go)
+  and a few hooks in `p2p/rlpx/rlpx.go`; tests in `rlpx_ksarovar_test.go`
+  (hybrid session, classical peer on either side with and without the flag,
+  malformed fields, message size, key mixing). The upstream EIP-8 test vectors
+  still pass: a classical handshake derives exactly the RLPx v4 keys.
+
+### 12.2 Consensus layer: libp2p over QUIC
+
+Prysm's QUIC transport runs TLS 1.3. Go's TLS (Prysm v7.3.2 is built with Go
+1.26) offers and selects the hybrid group **X25519MLKEM768** by default.
+Measured on the devnet on 2026-12-12: every beacon node accepting a QUIC
+connection negotiated X25519MLKEM768, and a beacon node dialling out offered
+`X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024` before the classical
+groups and negotiated X25519MLKEM768. libp2p over **TCP** uses Noise with
+classical X25519 only.
+
+* Ksarovar nodes therefore dial each other over QUIC: `ksr-p2pkeys` writes a
+  `cl_multiaddr_quic` (`/ip4/…/udp/13100/quic-v1/p2p/…`) for every node in
+  `configs/generated/p2p.json`, and `scripts/net.sh` passes those as `--peer`.
+* `CL_PEER_TRANSPORT=tcp` (in `configs/network/server.env`) falls back to TCP
+  where UDP is blocked. That connection is classical.
+* **Not enforced in Prysm.** Stock Prysm cannot turn its TCP listener off or
+  require the hybrid group, so it still accepts classical connections from other
+  software. Traffic between Ksarovar nodes is protected because both ends dial
+  QUIC; beacon gossip is public data that anyone may receive anyway. Between
+  servers open only 13100/udp for the beacon P2P (13000/tcp only with the TCP
+  fallback). Refusing classical connections in code needs a Prysm fork, listed
+  as a follow-up.
+
+### 12.3 What Phase 2a does not change
+
+Node identities are still secp256k1: the enode/ENR key on the execution layer
+and the libp2p peer ID on the consensus layer. They authenticate the peer during
+the handshake. A quantum attacker could impersonate a node **while** a
+connection is being made (an active attack), but cannot decrypt sessions it
+recorded. ML-DSA node identities are Phase 2b.
+
+### 12.4 Upgrading a running network
+
+A node with Phase 2a refuses execution-layer peers without it. Upgrade without
+a network split:
+
+1. Restart every node with the new `ksarovar` binary and
+   `EXTRA_EL_FLAGS=--rlpx.allowclassical`, one node at a time.
+2. Regenerate the peer table (`ksr-p2pkeys`, keeps every identity) so it has the
+   QUIC addresses, then restart the beacon nodes one at a time. While old TCP
+   links are replaced, a beacon node may list a peer that does not list it back
+   (seen on the devnet); restarting either node once gives a full two-way mesh.
+3. When every node runs the new binary, restart them once more without
+   `--rlpx.allowclassical`.
+4. Check with `tests/e2e/pq-p2p.sh`: every execution peer `postQuantum`, every
+   beacon peer on QUIC.
+

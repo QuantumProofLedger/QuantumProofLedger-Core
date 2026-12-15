@@ -11,7 +11,8 @@ description: Frequently asked questions about building on Ksarovar.
 No system is "proof" against future attacks. Ksarovar accounts use
 **ML-DSA-44**, a NIST-standardised signature for which no efficient quantum
 (or classical) attack is known. That is why we call them **quantum-resistant
-accounts**. Validator signatures and P2P handshakes are still classical; see
+accounts**. Node-to-node connections use a hybrid post-quantum key exchange;
+validator signatures and node identities are still classical; see
 [Security](security.md) and the [Roadmap](roadmap.md).
 
 ### Can I use MetaMask?

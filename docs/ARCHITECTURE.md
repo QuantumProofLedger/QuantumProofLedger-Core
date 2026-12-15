@@ -9,7 +9,7 @@
                  │   Engine API :85x1, JWT secrets/jwt/nodeN.hex, localhost    │
                  │        ▲ forkchoiceUpdated / newPayload / getPayload        │
                  │ beacon-chain (Prysm v7.3.2)                                 │
-  libp2p (CL) ◄──┤   gossip/req-resp TCP :130x0, QUIC :131x0                   │
+  libp2p (CL) ◄──┤   gossip/req-resp QUIC :131x0 (hybrid PQ), TCP :130x0       │
   127.0.0.1      │   gRPC :40x0 (validator)  Beacon API :35x0 (localhost)      │
                  │        ▲                                                    │
                  │ validator (Prysm) with 16 keys + slashing-protection DB     │
@@ -17,6 +17,7 @@
 ```
 
 * The **execution layer (EL)** runs the EVM, holds state and the transaction pool, serves JSON-RPC, and builds payloads on request.
+* **Links between nodes** use a hybrid post-quantum key exchange (Phase 2a): RLPx with secp256k1 + ML-KEM-768 on the EL (peers without it are refused), libp2p over QUIC with TLS 1.3 X25519 + ML-KEM-768 on the CL. See [POST-QUANTUM.md](POST-QUANTUM.md) §12.
 * The **consensus layer (CL)** runs proof of stake: proposer selection, attestations, LMD-GHOST fork choice, Casper FFG justification and finality, rewards, penalties, slashing, the inactivity leak, deposits, exits and withdrawals. It tells the EL which head to follow and asks it for blocks.
 * The **validator client** signs blocks and attestations with BLS keys. A local slashing-protection database prevents double signing.
 
@@ -90,10 +91,11 @@ values.env + allocations.json + accounts.json + deposit_data.json
 ## 4. Geth modifications
 
 All changes are in `execution/geth`. The complete diff against the verified
-upstream tarball is in `patches/ksarovar-geth-v1.17.11.patch` (41 files, about +2,420/−26
-lines, most of it new files and tests). Regenerate it with `scripts/make-patch.sh`.
+upstream tarball is in `patches/ksarovar-geth-v1.17.11.patch` (48 files, about +2,970/−80
+lines, most of it new files and tests; the −80 are mostly a regenerated, re-aligned `p2p/config_toml.go`). Regenerate it with `scripts/make-patch.sh`.
 Rows 1–10 are the original network fork; rows 11–20 are the post-quantum
-transaction change (2026-12-05), described in detail in [POST-QUANTUM.md](POST-QUANTUM.md).
+transaction change (2026-12-05), described in detail in [POST-QUANTUM.md](POST-QUANTUM.md);
+rows 21–23 are the post-quantum key exchange between nodes (Phase 2a, 2026-12-12), POST-QUANTUM.md §12.
 
 | # | File(s) | Change | Why |
 |---|---|---|---|
@@ -117,6 +119,9 @@ transaction change (2026-12-05), described in detail in [POST-QUANTUM.md](POST-Q
 | 18 | `internal/ethapi/api.go` | RPC transactions show `pqPublicKey` and `pqSignature` | Explorers and wallets can read the new type |
 | 19 | `eth/gasestimator/gasestimator.go` | The plain-transfer shortcut tries 21,000 + 71,712 after the fork | `eth_estimateGas` returns the exact 92,712 instead of an over-estimate |
 | 20 | `go.mod` | `go 1.27` | `crypto/mldsa` needs Go 1.27 (the pinned toolchain is 1.27.4) |
+| 21 | `p2p/rlpx/rlpx_ksarovar.go` (new), `p2p/rlpx/rlpx.go` | Hybrid RLPx handshake: ML-KEM-768 encapsulation key in auth, ciphertext in auth-ack (EIP-8 extra field, version 5), both mixed into the session secret; a peer that does not complete it is refused | Node traffic recorded today stays secret against a future quantum computer (Go's `crypto/mlkem`, no new dependency) |
+| 22 | `p2p/config.go`, `p2p/config_toml.go`, `p2p/server.go`, `cmd/utils/flags.go`, `cmd/geth/main.go` | `AllowClassicalHandshake` / `--rlpx.allowclassical`, off by default | Only for upgrading a running network (POST-QUANTUM.md §12.4) |
+| 23 | `p2p/peer.go` | `admin_peers` shows `network.postQuantum` | Operators and `tests/e2e/pq-p2p.sh` can check every link |
 
 **Deliberately not changed:** the EVM (apart from the three new precompiles),
 the fee market (EIP-1559; only the intrinsic gas grew), `consensus/beacon`,
@@ -141,8 +146,9 @@ upstream releases can be re-applied with `patch`.
   repository (Manifest V3, ML-DSA-44 in JavaScript from `@noble/post-quantum`).
   It reads and writes the same keys and keystores as the tools above. How it
   fits the chain and its security model: [WALLET.md](WALLET.md).
-* **Still classical:** validator BLS signatures, P2P handshakes, KZG. See
-  POST-QUANTUM.md §8.
+* **Still classical:** validator BLS signatures, P2P node identities, KZG. The
+  key exchange between nodes is hybrid post-quantum since Phase 2a. See
+  POST-QUANTUM.md §8 and §12.
 
 ## 6. Proof-of-stake behaviour (provided by Prysm, configured, not re-implemented)
 
@@ -186,13 +192,15 @@ finalizes; two nodes down (50%) keeps producing blocks but stops finalizing.
    binaries are darwin-amd64 builds running under Rosetta 2 (`scripts/install-deps.sh`
    now installs native arm64 builds on such machines). Twelve to fifteen processes
    ran, but with heavy swapping. Use ≥ 16 GB for four nodes on one machine.
-7. **Whole-network restart can stall the chain.** If every node is stopped for
-   longer than about 2 epochs, each Prysm restarts with its head at the last
-   justified checkpoint. The unfinalized blocks after it stay in its database
+7. **Whole-network restart can stall the chain.** If every node is stopped,
+   even briefly, each Prysm restarts with its head at the last justified
+   checkpoint (seen after a long stop, TEST-REPORT.md §7, and after a 10-second
+   restart, §15). The unfinalized blocks after it stay in its database
    but not in fork choice. No peer serves them, because all peers restarted the
    same way. New blocks built on the checkpoint carry an older justified epoch
    than the store's, so fork choice treats them as not viable (weight 0, head
-   never moves). Observed on the devnet (TEST-REPORT.md §7). The only tested
+   never moves). geth then logs `Ignoring beacon update to old head while
+   syncing` and Prysm `Could not build block … nil payload`. The only tested
    recovery was a new genesis. Operational rule: never stop all nodes at once;
    restart one at a time. Before production, investigate client-side recovery
    (e.g. checkpoint sync from a saved finalized state, or a second CL client) and

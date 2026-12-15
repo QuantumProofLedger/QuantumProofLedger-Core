@@ -41,13 +41,14 @@ Files: `network/nodeN/logs/el.log`, `cl.log`, `vc.log`. Production: `journalctl 
    ```bash
    scripts/net.sh restart 3
    ```
-2. **Never stop all nodes at once** (except a quick restart of a test network).
+2. **Never stop all nodes at once, not even briefly.**
    A beacon node restarts from its last justified checkpoint and normally gets
-   newer blocks from peers that kept running. If every node was stopped for
-   more than a few minutes, none of them has those blocks in memory. New blocks
-   are then refused by fork choice and the chain stays stuck. This was observed
-   on the devnet (TEST-REPORT.md §7). The only tested way out is a new genesis,
-   which is acceptable on a devnet and not on a real network.
+   newer blocks from peers that kept running. If every node was stopped, none of
+   them has those blocks in memory. New blocks are then refused by fork choice
+   and the chain stays stuck. This was observed on the devnet after a long stop
+   (TEST-REPORT.md §7) and after a 10-second restart (§15). The only tested way
+   out is a new genesis (guide 01, Step 9), which is acceptable on a devnet and
+   not on a real network.
 3. **Keep 2/3 of the stake online.** With 4 equal nodes, at most 1 may be down.
    With 2 down, blocks continue but nothing is finalized, and deposits and exits wait.
 4. Stop order is always validator → beacon → execution (`net.sh stop` does this). Start order is the reverse.
@@ -106,7 +107,8 @@ Do **not** run `init` on a validator node without keeping `network/nodeN/vc`.
 | `node3 is running; stop it first` on init | init would erase a running node | `scripts/net.sh stop 3` first |
 | `elPeer`/`clPeer` = 0 | wrong IP in `p2p.json`, firewall, or `NETRESTRICT` excludes the peers | check `configs/generated/p2p.json` is the same everywhere; `nc -vz <ip> 30303` and `13000` from the other server |
 | `headSlot` far behind `wall-clock slot`, but rising | the node is syncing | wait; a node catches up in minutes on a small chain |
-| `headSlot` frozen on **every** node | all nodes were stopped too long (rule 3.2), or more than 2/3 of validators are offline from genesis | devnet: reset (guide 01, step 9). Check that validator clients run: `vc` column |
+| `headSlot` frozen on **every** node | all nodes were stopped, even briefly (rule 3.2), or more than 2/3 of validators are offline from genesis | devnet: reset (guide 01, step 9). Check that validator clients run: `vc` column |
+| after a full restart: el log `Ignoring beacon update to old head while syncing`, cl log `Could not build block … nil payload` | the same whole-network stall: the beacon nodes rolled back to their justified checkpoint, behind the ELs' head | devnet: reset (guide 01, step 9). No in-place fix is known (ARCHITECTURE.md §7, item 7) |
 | `finalized` stops rising | more than 1/3 of the stake offline | start the missing nodes / validator clients |
 | validator stays `pending deposit` | its deposit block is not finalized yet, or finality is stalled | wait about 13 minutes; check `finalized` rises |
 | validator `active` but balance falls | its validator client is not running, or runs on a node that is not synced | `net.sh status` (`vc` column), `net.sh logs N vc` |
@@ -114,6 +116,8 @@ Do **not** run `init` on a validator node without keeping `network/nodeN/vc`.
 | el log: `Refusing too deep reorg` | Geth's default reorg limit (32) | `net.sh` already runs `--engine.maxreorgdepth 0`; restart the EL with the current script |
 | transaction stays pending | max priority fee 0, or a nonce gap | use a tip ≥ 1 wei; check `eth_getTransactionCount` pending vs latest |
 | `address already in use` | another program (or an old node) uses the port | `lsof -i :8545` (change ports in `values.env` if needed) |
+| EL log: `peer did not complete the hybrid post-quantum (ML-KEM-768) handshake`; `elPeer` 0 | the other node runs a `ksarovar` build without Phase 2a | upgrade it; while upgrading, start the new nodes with `EXTRA_EL_FLAGS=--rlpx.allowclassical` and remove the flag afterwards (POST-QUANTUM.md §12.4) |
+| `clPeer` 0 between servers, EL peers fine | UDP 13100 blocked: beacon nodes dial each other over QUIC | open 13100/udp between the servers, or set `CL_PEER_TRANSPORT=tcp` in `server.env` (classical) and open 13000/tcp |
 | prysmctl: `file already exists without proper 0600 permissions` | the project was copied or unpacked, which reset file modes (current `gen-genesis.sh` removes its old outputs first) | restore the modes: `find secrets -type d -exec chmod 700 {} +; find secrets -type f -exec chmod 600 {} +`, then run `gen-genesis.sh` again |
 | `cannot find GOROOT` / odd errors after `source scripts/env.sh` | the script was sourced from zsh | run scripts directly (`scripts/x.sh`) or inside `bash` |
 | computer very slow | 12+ programs on an 8 GB machine | use 16 GB, or run fewer nodes (`NODE_COUNT` before genesis) |

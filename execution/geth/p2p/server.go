@@ -374,7 +374,12 @@ func (srv *Server) Start() (err error) {
 		return errors.New("Server.PrivateKey must be set to a non-nil key")
 	}
 	if srv.newTransport == nil {
-		srv.newTransport = newRLPX
+		allowClassical := srv.AllowClassicalHandshake
+		srv.newTransport = func(fd net.Conn, dialDest *ecdsa.PublicKey) transport {
+			t := newRLPX(fd, dialDest).(*rlpxTransport)
+			t.conn.SetAllowClassical(allowClassical)
+			return t
+		}
 	}
 	if srv.listenFunc == nil {
 		srv.listenFunc = net.Listen

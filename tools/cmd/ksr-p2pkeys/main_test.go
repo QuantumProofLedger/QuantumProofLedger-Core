@@ -48,7 +48,7 @@ func TestLibP2PPeerIDFormat(t *testing.T) {
 func TestSingleNodeMode(t *testing.T) {
 	dir := t.TempDir()
 	env := filepath.Join(dir, "values.env")
-	os.WriteFile(env, []byte("NODE_COUNT=2\nPORT_OFFSET=10\nEL_P2P_PORT_BASE=30303\nCL_P2P_TCP_PORT_BASE=13000\nBIND_ADDRESS=127.0.0.1\n"), 0o644)
+	os.WriteFile(env, []byte("NODE_COUNT=2\nPORT_OFFSET=10\nEL_P2P_PORT_BASE=30303\nCL_P2P_TCP_PORT_BASE=13000\nCL_P2P_QUIC_PORT_BASE=13100\nBIND_ADDRESS=127.0.0.1\n"), 0o644)
 	secrets, out := filepath.Join(dir, "secrets"), filepath.Join(dir, "p2p.json")
 	read := func() map[string]Peer {
 		raw, err := os.ReadFile(out)
@@ -77,6 +77,9 @@ func TestSingleNodeMode(t *testing.T) {
 	}
 	if !strings.HasSuffix(after["node5"].Enode, "@10.0.0.5:30343") || !strings.HasPrefix(after["node5"].CLMultiaddr, "/ip4/10.0.0.5/tcp/13040/p2p/") {
 		t.Fatalf("node5 address/ports wrong: %+v", after["node5"])
+	}
+	if want := "/ip4/10.0.0.5/udp/13140/quic-v1/p2p/" + after["node5"].CLPeerID; after["node5"].CLMultiaddrQUIC != want {
+		t.Fatalf("node5 QUIC address: got %q, want %q", after["node5"].CLMultiaddrQUIC, want)
 	}
 	// Re-running with a new host keeps the identity (keys are reused).
 	if err := run(env, secrets, out, "10.0.0.6", "node5", 0); err != nil {

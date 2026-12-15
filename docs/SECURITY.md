@@ -12,7 +12,7 @@
 | Engine API | Per-node 256-bit JWT secret (0600), bound to 127.0.0.1, vhost `localhost`. |
 | JSON-RPC | Bound to 127.0.0.1. HTTP exposes only `eth,net,web3,txpool`; WebSocket only on node1. `admin`/`debug`/`personal` are not exposed over HTTP/WS; admin is IPC-only (file permissions). No unlocked accounts. HTTP vhosts restricted to `localhost,127.0.0.1` (DNS-rebinding protection). CORS `*` on node1 only, for browser-based tools on localhost (the Ksarovar Wallet extension itself needs no CORS: it holds a host permission). |
 | Beacon/validator APIs | gRPC and REST bound to 127.0.0.1. |
-| P2P | All listeners on 127.0.0.1 (verified with `lsof`). EL discovery off with `--netrestrict 127.0.0.1/32` and static/trusted peers. CL `--no-discovery` with static peers. `maxpeers 10`. No Ethereum bootnodes are contacted: the fork replaced upstream's always-on discv5 mainnet bootnodes. |
+| P2P | All listeners on 127.0.0.1 (verified with `lsof`). EL discovery off with `--netrestrict 127.0.0.1/32` and static/trusted peers. CL `--no-discovery` with static peers. `maxpeers 25`. Node links use a hybrid post-quantum key exchange (Phase 2a, POST-QUANTUM.md §12): execution peers that do not complete the secp256k1 + ML-KEM-768 handshake are refused; beacon nodes dial each other over QUIC (TLS 1.3 X25519MLKEM768). No Ethereum bootnodes are contacted: the fork replaced upstream's always-on discv5 mainnet bootnodes. |
 | Network isolation | Chain ID 8897 (EIP-155 replay protection) and Ksarovar-only fork versions (BLS domain separation, distinct fork digest). The client refuses to start on an empty database instead of falling back to the Ethereum mainnet genesis. |
 | Genesis integrity | `ksarovar init` validates any chain-8897 genesis against the compiled chain rules, system contracts and deposit-contract code. `ksr-check` cross-validates EL/CL genesis. The deposit contract code was verified against Ethereum mainnet (two independent RPCs, codehash pinned in tests). |
 | Supply chain | Go toolchain, Prysm, Foundry and the upstream Geth tarball are pinned and SHA-256 verified. The Geth diff is reviewable in `patches/`. |
@@ -31,12 +31,13 @@
 - [ ] Independent review of the post-quantum code: `crypto/pqsig`, `core/types/tx_pq.go`, the signer and pool rules, the precompiles, `tools/internal/pqkeystore`.
 - [ ] Security review of Ksarovar Wallet (`QuantumProofLedger-Wallet`), including its recovery-phrase derivation, message flow, storage and approval UI, before it holds real value.
 - [ ] Re-benchmark ML-DSA verification on the production hardware and adjust `PQTxAuthGas` and the precompile gas (POST-QUANTUM.md §5).
-- [ ] Decide the plan for the still-classical parts: validator BLS signatures, P2P handshakes (POST-QUANTUM.md §8 and §11).
+- [ ] Independent review of the Phase 2a handshake (`p2p/rlpx/rlpx_ksarovar.go`) and the QUIC peer setup (POST-QUANTUM.md §12).
+- [ ] Decide the plan for the still-classical parts: validator BLS signatures, P2P node identities (POST-QUANTUM.md §8, §11, §12). Refusing classical beacon connections needs a Prysm fork; until then open only 13100/udp between servers for the beacon P2P.
 - [ ] Bump the client version (e.g. `ksr0.2.0`) so post-quantum nodes are distinguishable from the earlier ECDSA build.
 - [ ] Fix the genesis `proposer_lookahead` issue (ARCHITECTURE.md §7) or use a genesis tool that initialises it.
 - [ ] Second consensus client (and ideally a second execution client) for client diversity.
 - [ ] Validator keys in a remote signer (e.g. Web3Signer) or HSM, with slashing protection; no keystores on internet-facing hosts.
-- [ ] Separate machines and operators per validator group; firewalls allowing only P2P ports; VPN or private network between operators.
+- [ ] Separate machines and operators per validator group; firewalls allowing only P2P ports (30303/tcp, 13100/udp); VPN or private network between operators.
 - [ ] Public RPC behind a reverse proxy with TLS, rate limiting, method allow-listing (`eth_*`, `net_version`, `web3_clientVersion`), and request size and time limits, on non-validator nodes only.
 - [ ] Monitoring and alerting (missed attestations, peer count, finality distance, disk, memory).
 - [ ] Withdrawal addresses controlled by multisig/cold keys instead of hot node accounts.

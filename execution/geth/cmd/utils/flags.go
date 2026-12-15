@@ -930,6 +930,11 @@ var (
 		Usage:    "Disables the peer discovery mechanism (manual peer addition)",
 		Category: flags.NetworkingCategory,
 	}
+	RLPxAllowClassicalFlag = &cli.BoolFlag{
+		Name:     "rlpx.allowclassical",
+		Usage:    "Accept peers that do not complete the hybrid post-quantum (ML-KEM-768) handshake; use only during a rolling upgrade",
+		Category: flags.NetworkingCategory,
+	}
 	DiscoveryV4Flag = &cli.BoolFlag{
 		Name:     "discovery.v4",
 		Aliases:  []string{"discv4"},
@@ -1534,6 +1539,9 @@ func SetP2PConfig(ctx *cli.Context, cfg *p2p.Config) {
 	}
 	if ctx.IsSet(NoDiscoverFlag.Name) {
 		cfg.NoDiscovery = ctx.Bool(NoDiscoverFlag.Name)
+	}
+	if ctx.IsSet(RLPxAllowClassicalFlag.Name) {
+		cfg.AllowClassicalHandshake = ctx.Bool(RLPxAllowClassicalFlag.Name)
 	}
 
 	flags.CheckExclusive(ctx, DiscoveryV4Flag, NoDiscoverFlag)

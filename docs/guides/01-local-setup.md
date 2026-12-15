@@ -132,10 +132,12 @@ curl -s -H 'content-type: application/json' \
 # {"jsonrpc":"2.0","id":1,"result":"0x22c1"}      (0x22c1 = 8897)
 ```
 
-Run the automatic tests (43 checks: RPC, post-quantum transactions, ECDSA rejection, contracts):
+Run the automatic tests (43 checks: RPC, post-quantum transactions, ECDSA rejection, contracts;
+then 17 checks that every connection between the nodes uses the hybrid post-quantum key exchange):
 
 ```bash
 tests/e2e/rpc-contracts.sh
+tests/e2e/pq-p2p.sh
 ```
 
 ## Step 8 – Use it
@@ -184,11 +186,12 @@ scripts/net.sh start           # start again
 scripts/net.sh logs 2 cl       # follow node2's beacon log (el | cl | vc), Ctrl-C to quit
 ```
 
-> **Important:** restart quickly. If **all** nodes are stopped for more than
-> about 5 minutes, the network may be unable to continue when you start it
-> again. Every beacon node restarts from an older checkpoint, and none of them
-> can supply the newer blocks to the others. This happened during testing
-> (TEST-REPORT.md §7). On a devnet the fix is a reset (below). To stop for
+> **Important:** when **all** nodes are stopped, even for a few seconds, the
+> network may be unable to continue when you start it again. Every beacon node
+> restarts from an older checkpoint, and none of them can supply the newer blocks
+> to the others. This happened during testing, once after a long stop
+> (TEST-REPORT.md §7) and once after a 10-second restart (§15). On a devnet the
+> fix is a reset (below). To stop for
 > longer without problems, keep at least one node running (`scripts/net.sh stop 2 3 4`).
 
 **Reset (start a brand-new chain, same keys):**

@@ -17,7 +17,7 @@
    │ node1: EL+CL  │  │ node2: EL+CL  │  │ node3: EL+CL  │  │ node4: EL+CL  │
    │ + 16 validators│ │ + 16 validators│ │ + 16 validators│ │ + 16 validators│
    └───────────────┘  └───────────────┘  └───────────────┘  └───────────────┘
-            P2P only between servers: 30303/tcp (EL), 13000/tcp + 13100/udp (CL)
+            P2P only between servers: 30303/tcp (EL), 13100/udp (CL, QUIC)
 
    coordinator (your secure laptop/workstation): creates keys and genesis once,
    keeps the treasury key and all mnemonics OFFLINE. It runs no node.
@@ -90,7 +90,7 @@ for n in 1 2 3 4; do
   bin/ksr-p2pkeys -env configs/network/values.env -secrets secrets \
     -out configs/generated/p2p.json -node node$n -host 10.0.0.1$n
 done
-cat configs/generated/p2p.json      # check every IP and that ports are 30303 / 13000
+cat configs/generated/p2p.json      # check every IP and that ports are 30303 / 13000 (TCP) / 13100 (QUIC)
 ```
 
 ### 1.5 Create the genesis
@@ -197,9 +197,9 @@ sudo ufw default deny incoming
 sudo ufw default allow outgoing
 sudo ufw allow OpenSSH
 for ip in 10.0.0.11 10.0.0.12 10.0.0.14; do        # the OTHER servers
-  sudo ufw allow from $ip to any port 30303 proto tcp   # execution P2P
-  sudo ufw allow from $ip to any port 13000 proto tcp   # beacon P2P
-  sudo ufw allow from $ip to any port 13100 proto udp   # beacon P2P (QUIC)
+  sudo ufw allow from $ip to any port 30303 proto tcp   # execution P2P (hybrid post-quantum RLPx)
+  sudo ufw allow from $ip to any port 13100 proto udp   # beacon P2P (QUIC, hybrid post-quantum TLS 1.3)
+  # 13000/tcp only if this network sets CL_PEER_TRANSPORT=tcp (classical fallback)
 done
 sudo ufw enable
 ```
@@ -246,8 +246,8 @@ the internet on that server. The node only offers the `eth`, `net`, `web3` and `
 ## Part 4 – Running it safely
 
 * **Restart one server at a time.** Wait until it has caught up (`net.sh status`) before the next.
-  **Never stop all nodes at once.** After a full stop of more than a few minutes, the
-  network may not restart on its own (guide 05).
+  **Never stop all nodes at once, not even briefly.** After a full stop (in testing, even
+  one of 10 seconds) the network may not restart on its own (guide 05).
 * **One validator key = one running validator client.** When moving validators to another
   server, follow guide 05 "Move validators", including the slashing-protection export.
 * **Upgrades:** build the new version on each server (same SHA-256 everywhere),

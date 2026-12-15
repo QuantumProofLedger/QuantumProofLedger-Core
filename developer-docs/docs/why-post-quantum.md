@@ -80,12 +80,13 @@ flowchart TB
         P["On-chain signature<br/>verification (0x12–0x14)"]
         K["Keystores<br/>(AES-256-GCM)"]
         M["Wallet message<br/>signatures"]
-        T ~~~ P ~~~ K ~~~ M
+        L["Key exchange between nodes<br/>(hybrid ML-KEM, phase 2a)"]
+        T ~~~ P ~~~ K ~~~ M ~~~ L
     end
     subgraph NEXT["🛠️ Roadmap"]
         direction LR
         R1b["Phase 1b: audit, hardening,<br/>public testnet"]
-        R2["Phase 2: hybrid post-quantum<br/>P2P handshakes"]
+        R2["Phase 2b: post-quantum<br/>node identities"]
         R3["Phase 3: post-quantum<br/>validator signatures<br/>(replacing BLS)"]
         R4["Phase 4: data availability<br/>without KZG, blobs back"]
     end
@@ -98,7 +99,7 @@ flowchart TB
 | Still classical | Algorithm | Risk |
 |---|---|---|
 | Validator signatures | BLS12-381 | A quantum attacker could forge validator votes. Needs a consensus-client change. |
-| Peer-to-peer handshakes | secp256k1 / X25519 | Recorded traffic could be decrypted later; node identities could be impersonated. No funds at risk. |
+| Node identities (peer-to-peer) | secp256k1 | A node could be impersonated while a connection is made. Recorded traffic stays secret: the key exchange between nodes is already hybrid post-quantum (phase 2a). No funds at risk. |
 | Engine API (between the two clients) | HMAC-SHA256 | Symmetric with a 256-bit secret: already quantum-safe. |
 
 Details are on the [Roadmap](roadmap.md).

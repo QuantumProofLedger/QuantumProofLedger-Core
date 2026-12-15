@@ -51,6 +51,7 @@ source scripts/env.sh
 # against a running network:
 tests/e2e/rpc-contracts.sh            # RPC, propagation, post-quantum transactions, ECDSA rejection, contracts, precompile (43 checks)
 tests/e2e/pq-verifier.sh              # Ksarovar Wallet message signatures verified on chain (9 checks; KSR_WALLET=wallet repo)
+tests/e2e/pq-p2p.sh                   # every node link post-quantum: EL peers postQuantum, CL peers on QUIC (17 checks on 4 nodes)
 # browser wallet: npm test in the QuantumProofLedger-Wallet repository (see docs/WALLET.md §6)
 python3 -I tests/e2e/accounting.py    # exact KSR accounting
 tests/e2e/failure-scenarios.sh [1 2 3] # node failure, validator downtime, 50% outage (~1 h for all three)
@@ -107,7 +108,11 @@ The node list comes from `configs/generated/p2p.json`, so nodes added later
 
 Per-machine overrides go in `configs/network/server.env` (see
 `deploy/server.env.example`): `BIND_ADDRESS`, `P2P_HOST`, `NETRESTRICT`,
-`RPC_ADDRESS`, `DEV_RPC_NODE`, `EXTRA_EL_FLAGS`, `EXTRA_CL_FLAGS`, `EXTRA_VC_FLAGS`.
+`RPC_ADDRESS`, `DEV_RPC_NODE`, `CL_PEER_TRANSPORT`, `EXTRA_EL_FLAGS`, `EXTRA_CL_FLAGS`, `EXTRA_VC_FLAGS`.
+Beacon nodes dial each other over QUIC, whose TLS 1.3 key exchange is hybrid
+post-quantum; `CL_PEER_TRANSPORT=tcp` falls back to TCP (classical) where UDP is
+blocked. `EXTRA_EL_FLAGS=--rlpx.allowclassical` is only for upgrading a running
+network to Phase 2a (POST-QUANTUM.md §12.4).
 
 Ports per node N (`BASE + (N−1)×10`, all on 127.0.0.1):
 
@@ -227,7 +232,7 @@ Step by step: [guides/02-production-setup.md](guides/02-production-setup.md)
 * `scripts/package.sh source | network | node N`: code, public network files, and one node's secrets (never a mnemonic).
 * `configs/network/server.env` per server (`deploy/server.env.example`).
 * `deploy/systemd/ksarovar-{el,cl,vc}@.service` (run `net.sh run … N`), `deploy/nginx/ksarovar-rpc.conf` for a public RPC.
-* Open only the P2P ports between servers (30303/tcp, 13000/tcp, 13100/udp). **Never expose 8551 (Engine API), 4000 (gRPC), 3500 (beacon API), 8545 or admin RPC directly to the internet.**
+* Open only the P2P ports between servers (30303/tcp, 13100/udp; 13000/tcp only with `CL_PEER_TRANSPORT=tcp`). **Never expose 8551 (Engine API), 4000 (gRPC), 3500 (beacon API), 8545 or admin RPC directly to the internet.**
 * For a public network later: dedicated bootnodes (`params.KsarovarBootnodes`, CL `--bootstrap-node`) and discovery.
 
 Docker is not used: native binaries keep everything inside the project folder.

@@ -1,6 +1,6 @@
 diff -ruN a/cmd/geth/chaincmd.go b/cmd/geth/chaincmd.go
---- a/cmd/geth/chaincmd.go	2026-12-05 14:33:18
-+++ b/cmd/geth/chaincmd.go	2026-12-04 09:38:30
+--- a/cmd/geth/chaincmd.go	2026-12-03 09:41:42
++++ b/cmd/geth/chaincmd.go	2026-12-07 19:40:29
 @@ -280,6 +280,13 @@
  	if err := json.NewDecoder(file).Decode(genesis); err != nil {
  		utils.Fatalf("invalid genesis file: %v", err)
@@ -16,8 +16,8 @@ diff -ruN a/cmd/geth/chaincmd.go b/cmd/geth/chaincmd.go
  	stack, _ := makeConfigNode(ctx)
  	defer stack.Close()
 diff -ruN a/cmd/geth/config.go b/cmd/geth/config.go
---- a/cmd/geth/config.go	2026-12-05 14:33:18
-+++ b/cmd/geth/config.go	2026-12-04 09:38:30
+--- a/cmd/geth/config.go	2026-12-03 09:41:42
++++ b/cmd/geth/config.go	2026-12-07 19:40:29
 @@ -135,7 +135,7 @@
  	git, _ := version.VCS()
  	cfg := node.DefaultConfig
@@ -28,8 +28,8 @@ diff -ruN a/cmd/geth/config.go b/cmd/geth/config.go
  	cfg.WSModules = append(cfg.WSModules, "eth")
  	cfg.IPCPath = clientIdentifier + ".ipc"
 diff -ruN a/cmd/geth/consolecmd_test.go b/cmd/geth/consolecmd_test.go
---- a/cmd/geth/consolecmd_test.go	2026-12-05 14:33:18
-+++ b/cmd/geth/consolecmd_test.go	2026-12-04 09:47:16
+--- a/cmd/geth/consolecmd_test.go	2026-12-03 09:41:42
++++ b/cmd/geth/consolecmd_test.go	2026-12-07 19:40:29
 @@ -59,7 +59,7 @@
  	geth.SetTemplateFunc("goos", func() string { return runtime.GOOS })
  	geth.SetTemplateFunc("goarch", func() string { return runtime.GOARCH })
@@ -67,8 +67,8 @@ diff -ruN a/cmd/geth/consolecmd_test.go b/cmd/geth/consolecmd_test.go
   datadir: {{datadir}}{{end}}
   modules: {{apis}}
 diff -ruN a/cmd/geth/genesis_test.go b/cmd/geth/genesis_test.go
---- a/cmd/geth/genesis_test.go	2026-12-05 14:33:18
-+++ b/cmd/geth/genesis_test.go	2026-12-04 09:49:30
+--- a/cmd/geth/genesis_test.go	2026-12-03 09:41:42
++++ b/cmd/geth/genesis_test.go	2026-12-07 19:40:29
 @@ -186,9 +186,9 @@
  		{ // Reject invalid backend choice
  			initArgs:   []string{"--db.engine", "mssql"},
@@ -83,8 +83,8 @@ diff -ruN a/cmd/geth/genesis_test.go b/cmd/geth/genesis_test.go
  	} {
  		if err := testfunc(t, tt); err != nil {
 diff -ruN a/cmd/geth/main.go b/cmd/geth/main.go
---- a/cmd/geth/main.go	2026-12-05 14:33:18
-+++ b/cmd/geth/main.go	2026-12-04 09:38:39
+--- a/cmd/geth/main.go	2026-12-03 09:41:42
++++ b/cmd/geth/main.go	2026-12-12 15:21:19
 @@ -31,6 +31,7 @@
  	"github.com/ethereum/go-ethereum/internal/flags"
  	"github.com/ethereum/go-ethereum/log"
@@ -102,9 +102,17 @@ diff -ruN a/cmd/geth/main.go b/cmd/geth/main.go
  )
  
  var (
+@@ -120,6 +121,7 @@
+ 		utils.MinerPendingFeeRecipientFlag,
+ 		utils.NATFlag,
+ 		utils.NoDiscoverFlag,
++		utils.RLPxAllowClassicalFlag,
+ 		utils.DiscoveryV4Flag,
+ 		utils.DiscoveryV5Flag,
+ 		utils.NetrestrictFlag,
 diff -ruN a/cmd/geth/misccmd.go b/cmd/geth/misccmd.go
---- a/cmd/geth/misccmd.go	2026-12-05 14:33:18
-+++ b/cmd/geth/misccmd.go	2026-12-04 09:39:05
+--- a/cmd/geth/misccmd.go	2026-12-03 09:41:42
++++ b/cmd/geth/misccmd.go	2026-12-07 19:40:29
 @@ -23,6 +23,7 @@
  	"strings"
  
@@ -125,9 +133,21 @@ diff -ruN a/cmd/geth/misccmd.go b/cmd/geth/misccmd.go
  		fmt.Println("Git Commit:", git.Commit)
  	}
 diff -ruN a/cmd/utils/flags.go b/cmd/utils/flags.go
---- a/cmd/utils/flags.go	2026-12-05 14:33:18
-+++ b/cmd/utils/flags.go	2026-12-04 09:38:30
-@@ -1261,9 +1261,9 @@
+--- a/cmd/utils/flags.go	2026-12-03 09:41:42
++++ b/cmd/utils/flags.go	2026-12-12 15:21:19
+@@ -930,6 +930,11 @@
+ 		Usage:    "Disables the peer discovery mechanism (manual peer addition)",
+ 		Category: flags.NetworkingCategory,
+ 	}
++	RLPxAllowClassicalFlag = &cli.BoolFlag{
++		Name:     "rlpx.allowclassical",
++		Usage:    "Accept peers that do not complete the hybrid post-quantum (ML-KEM-768) handshake; use only during a rolling upgrade",
++		Category: flags.NetworkingCategory,
++	}
+ 	DiscoveryV4Flag = &cli.BoolFlag{
+ 		Name:     "discovery.v4",
+ 		Aliases:  []string{"discv4"},
+@@ -1261,9 +1266,9 @@
  // 1. --bootnodes flag
  // 2. Config file
  // 3. Network preset flags (e.g. --sepolia)
@@ -139,7 +159,7 @@ diff -ruN a/cmd/utils/flags.go b/cmd/utils/flags.go
  	if ctx.IsSet(BootnodesFlag.Name) {
  		urls = SplitAndTrim(ctx.String(BootnodesFlag.Name))
  	} else {
-@@ -1271,6 +1271,8 @@
+@@ -1271,6 +1276,8 @@
  			return // Already set by config file, don't apply defaults.
  		}
  		switch {
@@ -148,7 +168,7 @@ diff -ruN a/cmd/utils/flags.go b/cmd/utils/flags.go
  		case ctx.Bool(SepoliaFlag.Name):
  			urls = params.SepoliaBootnodes
  		case ctx.Bool(HoodiFlag.Name):
-@@ -1298,7 +1300,12 @@
+@@ -1298,7 +1305,12 @@
  // setBootstrapNodesV5 creates a list of bootstrap nodes from the command line
  // flags, reverting to pre-configured ones if none have been specified.
  func setBootstrapNodesV5(ctx *cli.Context, cfg *p2p.Config) {
@@ -162,9 +182,19 @@ diff -ruN a/cmd/utils/flags.go b/cmd/utils/flags.go
  	switch {
  	case ctx.IsSet(BootnodesFlag.Name):
  		urls = SplitAndTrim(ctx.String(BootnodesFlag.Name))
+@@ -1527,6 +1539,9 @@
+ 	}
+ 	if ctx.IsSet(NoDiscoverFlag.Name) {
+ 		cfg.NoDiscovery = ctx.Bool(NoDiscoverFlag.Name)
++	}
++	if ctx.IsSet(RLPxAllowClassicalFlag.Name) {
++		cfg.AllowClassicalHandshake = ctx.Bool(RLPxAllowClassicalFlag.Name)
+ 	}
+ 
+ 	flags.CheckExclusive(ctx, DiscoveryV4Flag, NoDiscoverFlag)
 diff -ruN a/core/genesis.go b/core/genesis.go
---- a/core/genesis.go	2026-12-05 14:33:18
-+++ b/core/genesis.go	2026-12-04 09:37:58
+--- a/core/genesis.go	2026-12-03 09:41:42
++++ b/core/genesis.go	2026-12-07 19:40:29
 @@ -327,8 +327,13 @@
  	ghash := rawdb.ReadCanonicalHash(db, 0)
  	if (ghash == common.Hash{}) {
@@ -196,8 +226,8 @@ diff -ruN a/core/genesis.go b/core/genesis.go
  			log.Info("Writing custom genesis block")
  		}
 diff -ruN a/core/genesis_ksarovar.go b/core/genesis_ksarovar.go
---- a/core/genesis_ksarovar.go	2026-12-05 14:33:18
-+++ b/core/genesis_ksarovar.go	2026-12-04 09:41:49
+--- a/core/genesis_ksarovar.go	1970-01-01 05:30:00
++++ b/core/genesis_ksarovar.go	2026-12-07 19:40:29
 @@ -0,0 +1,120 @@
 +// Copyright 2026 The Ksarovar Authors
 +// This file is part of the Ksarovar fork of the go-ethereum library.
@@ -320,8 +350,8 @@ diff -ruN a/core/genesis_ksarovar.go b/core/genesis_ksarovar.go
 +	return nil
 +}
 diff -ruN a/core/genesis_ksarovar_test.go b/core/genesis_ksarovar_test.go
---- a/core/genesis_ksarovar_test.go	2026-12-05 14:33:18
-+++ b/core/genesis_ksarovar_test.go	2026-12-04 09:44:19
+--- a/core/genesis_ksarovar_test.go	1970-01-01 05:30:00
++++ b/core/genesis_ksarovar_test.go	2026-12-07 19:40:29
 @@ -0,0 +1,134 @@
 +// Copyright 2026 The Ksarovar Authors
 +// This file is part of the Ksarovar fork of the go-ethereum library.
@@ -458,8 +488,8 @@ diff -ruN a/core/genesis_ksarovar_test.go b/core/genesis_ksarovar_test.go
 +	}
 +}
 diff -ruN a/core/genesis_test.go b/core/genesis_test.go
---- a/core/genesis_test.go	2026-12-05 14:33:18
-+++ b/core/genesis_test.go	2026-12-04 09:45:01
+--- a/core/genesis_test.go	2026-12-03 09:41:42
++++ b/core/genesis_test.go	2026-12-07 19:40:29
 @@ -39,6 +39,11 @@
  }
  
@@ -474,7 +504,7 @@ diff -ruN a/core/genesis_test.go b/core/genesis_test.go
  		customg     = Genesis{
 diff -ruN a/core/pq_ksarovar_test.go b/core/pq_ksarovar_test.go
 --- a/core/pq_ksarovar_test.go	1970-01-01 05:30:00
-+++ b/core/pq_ksarovar_test.go	2026-12-05 14:16:10
++++ b/core/pq_ksarovar_test.go	2026-12-07 19:40:29
 @@ -0,0 +1,280 @@
 +// Copyright 2026 The Ksarovar Authors
 +// This file is part of the Ksarovar fork of the go-ethereum library.
@@ -757,8 +787,8 @@ diff -ruN a/core/pq_ksarovar_test.go b/core/pq_ksarovar_test.go
 +	}
 +}
 diff -ruN a/core/state_transition.go b/core/state_transition.go
---- a/core/state_transition.go	2026-12-04 09:28:57
-+++ b/core/state_transition.go	2026-12-05 13:55:47
+--- a/core/state_transition.go	2026-12-03 09:41:42
++++ b/core/state_transition.go	2026-12-07 19:40:29
 @@ -84,6 +84,11 @@
  	} else {
  		gas = params.TxGas
@@ -784,8 +814,8 @@ diff -ruN a/core/state_transition.go b/core/state_transition.go
  	// Check for overflow
  	if (math.MaxUint64-floorBase)/tokenCost < tokens {
 diff -ruN a/core/txpool/legacypool/legacypool.go b/core/txpool/legacypool/legacypool.go
---- a/core/txpool/legacypool/legacypool.go	2026-12-04 09:28:57
-+++ b/core/txpool/legacypool/legacypool.go	2026-12-05 13:56:00
+--- a/core/txpool/legacypool/legacypool.go	2026-12-03 09:41:42
++++ b/core/txpool/legacypool/legacypool.go	2026-12-07 19:40:29
 @@ -297,7 +297,7 @@
  // FilterType returns whether the legacy pool supports the given transaction type.
  func (pool *LegacyPool) FilterType(kind byte) bool {
@@ -807,7 +837,7 @@ diff -ruN a/core/txpool/legacypool/legacypool.go b/core/txpool/legacypool/legacy
  	}
 diff -ruN a/core/txpool/legacypool/legacypool_ksarovar_test.go b/core/txpool/legacypool/legacypool_ksarovar_test.go
 --- a/core/txpool/legacypool/legacypool_ksarovar_test.go	1970-01-01 05:30:00
-+++ b/core/txpool/legacypool/legacypool_ksarovar_test.go	2026-12-05 14:16:58
++++ b/core/txpool/legacypool/legacypool_ksarovar_test.go	2026-12-07 19:40:29
 @@ -0,0 +1,68 @@
 +// Copyright 2026 The Ksarovar Authors
 +// This file is part of the Ksarovar fork of the go-ethereum library.
@@ -878,8 +908,8 @@ diff -ruN a/core/txpool/legacypool/legacypool_ksarovar_test.go b/core/txpool/leg
 +	}
 +}
 diff -ruN a/core/txpool/validation.go b/core/txpool/validation.go
---- a/core/txpool/validation.go	2026-12-04 09:28:57
-+++ b/core/txpool/validation.go	2026-12-05 13:56:00
+--- a/core/txpool/validation.go	2026-12-03 09:41:42
++++ b/core/txpool/validation.go	2026-12-07 19:40:29
 @@ -43,7 +43,7 @@
  type ValidationOptions struct {
  	Config *params.ChainConfig // Chain configuration to selectively validate based on current fork rules
@@ -906,7 +936,7 @@ diff -ruN a/core/txpool/validation.go b/core/txpool/validation.go
  	if tx.To() == nil {
 diff -ruN a/core/txpool/validation_ksarovar_test.go b/core/txpool/validation_ksarovar_test.go
 --- a/core/txpool/validation_ksarovar_test.go	1970-01-01 05:30:00
-+++ b/core/txpool/validation_ksarovar_test.go	2026-12-05 14:16:58
++++ b/core/txpool/validation_ksarovar_test.go	2026-12-07 19:40:29
 @@ -0,0 +1,86 @@
 +// Copyright 2026 The Ksarovar Authors
 +// This file is part of the Ksarovar fork of the go-ethereum library.
@@ -995,8 +1025,8 @@ diff -ruN a/core/txpool/validation_ksarovar_test.go b/core/txpool/validation_ksa
 +	}
 +}
 diff -ruN a/core/types/receipt.go b/core/types/receipt.go
---- a/core/types/receipt.go	2026-12-04 09:28:57
-+++ b/core/types/receipt.go	2026-12-05 13:55:18
+--- a/core/types/receipt.go	2026-12-03 09:41:42
++++ b/core/types/receipt.go	2026-12-07 19:40:29
 @@ -205,7 +205,7 @@
  		return errShortTypedReceipt
  	}
@@ -1016,8 +1046,8 @@ diff -ruN a/core/types/receipt.go b/core/types/receipt.go
  	default:
  		// For unsupported types, write nothing. Since this is for
 diff -ruN a/core/types/transaction.go b/core/types/transaction.go
---- a/core/types/transaction.go	2026-12-04 09:28:57
-+++ b/core/types/transaction.go	2026-12-05 13:54:48
+--- a/core/types/transaction.go	2026-12-03 09:41:42
++++ b/core/types/transaction.go	2026-12-07 19:40:29
 @@ -52,6 +52,10 @@
  	DynamicFeeTxType = 0x02
  	BlobTxType       = 0x03
@@ -1039,8 +1069,8 @@ diff -ruN a/core/types/transaction.go b/core/types/transaction.go
  		return nil, ErrTxTypeNotSupported
  	}
 diff -ruN a/core/types/transaction_marshalling.go b/core/types/transaction_marshalling.go
---- a/core/types/transaction_marshalling.go	2026-12-04 09:28:57
-+++ b/core/types/transaction_marshalling.go	2026-12-05 15:41:57
+--- a/core/types/transaction_marshalling.go	2026-12-03 09:41:42
++++ b/core/types/transaction_marshalling.go	2026-12-07 19:40:29
 @@ -49,6 +49,10 @@
  	S                    *hexutil.Big           `json:"s"`
  	YParity              *hexutil.Uint64        `json:"yParity,omitempty"`
@@ -1126,8 +1156,8 @@ diff -ruN a/core/types/transaction_marshalling.go b/core/types/transaction_marsh
  	default:
  		return ErrTxTypeNotSupported
 diff -ruN a/core/types/transaction_signing.go b/core/types/transaction_signing.go
---- a/core/types/transaction_signing.go	2026-12-04 09:28:57
-+++ b/core/types/transaction_signing.go	2026-12-05 13:54:48
+--- a/core/types/transaction_signing.go	2026-12-03 09:41:42
++++ b/core/types/transaction_signing.go	2026-12-07 19:40:29
 @@ -41,6 +41,8 @@
  func MakeSigner(config *params.ChainConfig, blockNumber *big.Int, blockTime uint64) Signer {
  	var signer Signer
@@ -1199,7 +1229,7 @@ diff -ruN a/core/types/transaction_signing.go b/core/types/transaction_signing.g
  // NewCancunSigner returns a signer that accepts
 diff -ruN a/core/types/tx_pq.go b/core/types/tx_pq.go
 --- a/core/types/tx_pq.go	1970-01-01 05:30:00
-+++ b/core/types/tx_pq.go	2026-12-05 13:54:32
++++ b/core/types/tx_pq.go	2026-12-07 19:40:29
 @@ -0,0 +1,214 @@
 +// Copyright 2026 The Ksarovar Authors
 +// This file is part of the Ksarovar fork of the go-ethereum library.
@@ -1417,7 +1447,7 @@ diff -ruN a/core/types/tx_pq.go b/core/types/tx_pq.go
 +}
 diff -ruN a/core/types/tx_pq_test.go b/core/types/tx_pq_test.go
 --- a/core/types/tx_pq_test.go	1970-01-01 05:30:00
-+++ b/core/types/tx_pq_test.go	2026-12-05 15:41:47
++++ b/core/types/tx_pq_test.go	2026-12-07 19:40:29
 @@ -0,0 +1,317 @@
 +// Copyright 2026 The Ksarovar Authors
 +// This file is part of the Ksarovar fork of the go-ethereum library.
@@ -1737,8 +1767,8 @@ diff -ruN a/core/types/tx_pq_test.go b/core/types/tx_pq_test.go
 +	}
 +}
 diff -ruN a/core/vm/contracts.go b/core/vm/contracts.go
---- a/core/vm/contracts.go	2026-12-04 09:28:58
-+++ b/core/vm/contracts.go	2026-12-05 13:56:30
+--- a/core/vm/contracts.go	2026-12-03 09:41:42
++++ b/core/vm/contracts.go	2026-12-07 19:40:29
 @@ -214,6 +214,8 @@
  // precompile result cache, forks reusing a set share its cache entries.
  func activePrecompiledContracts(rules params.Rules) *PrecompiledContracts {
@@ -1759,7 +1789,7 @@ diff -ruN a/core/vm/contracts.go b/core/vm/contracts.go
  	case rules.IsOsaka:
 diff -ruN a/core/vm/contracts_ksarovar.go b/core/vm/contracts_ksarovar.go
 --- a/core/vm/contracts_ksarovar.go	1970-01-01 05:30:00
-+++ b/core/vm/contracts_ksarovar.go	2026-12-05 13:56:22
++++ b/core/vm/contracts_ksarovar.go	2026-12-07 19:40:29
 @@ -0,0 +1,94 @@
 +// Copyright 2026 The Ksarovar Authors
 +// This file is part of the Ksarovar fork of the go-ethereum library.
@@ -1857,7 +1887,7 @@ diff -ruN a/core/vm/contracts_ksarovar.go b/core/vm/contracts_ksarovar.go
 +func (c *mldsaVerify) Name() string { return c.name }
 diff -ruN a/core/vm/contracts_ksarovar_test.go b/core/vm/contracts_ksarovar_test.go
 --- a/core/vm/contracts_ksarovar_test.go	1970-01-01 05:30:00
-+++ b/core/vm/contracts_ksarovar_test.go	2026-12-05 14:11:53
++++ b/core/vm/contracts_ksarovar_test.go	2026-12-07 19:40:29
 @@ -0,0 +1,246 @@
 +// Copyright 2026 The Ksarovar Authors
 +// This file is part of the Ksarovar fork of the go-ethereum library.
@@ -2107,7 +2137,7 @@ diff -ruN a/core/vm/contracts_ksarovar_test.go b/core/vm/contracts_ksarovar_test
 +}
 diff -ruN a/crypto/pqsig/pqsig.go b/crypto/pqsig/pqsig.go
 --- a/crypto/pqsig/pqsig.go	1970-01-01 05:30:00
-+++ b/crypto/pqsig/pqsig.go	2026-12-05 13:52:59
++++ b/crypto/pqsig/pqsig.go	2026-12-07 19:40:29
 @@ -0,0 +1,125 @@
 +// Copyright 2026 The Ksarovar Authors
 +// This file is part of the Ksarovar fork of the go-ethereum library.
@@ -2236,7 +2266,7 @@ diff -ruN a/crypto/pqsig/pqsig.go b/crypto/pqsig/pqsig.go
 +}
 diff -ruN a/crypto/pqsig/pqsig_test.go b/crypto/pqsig/pqsig_test.go
 --- a/crypto/pqsig/pqsig_test.go	1970-01-01 05:30:00
-+++ b/crypto/pqsig/pqsig_test.go	2026-12-05 14:07:04
++++ b/crypto/pqsig/pqsig_test.go	2026-12-07 19:40:29
 @@ -0,0 +1,147 @@
 +// Copyright 2026 The Ksarovar Authors
 +// This file is part of the Ksarovar fork of the go-ethereum library.
@@ -2386,8 +2416,8 @@ diff -ruN a/crypto/pqsig/pqsig_test.go b/crypto/pqsig/pqsig_test.go
 +	}
 +}
 diff -ruN a/eth/gasestimator/gasestimator.go b/eth/gasestimator/gasestimator.go
---- a/eth/gasestimator/gasestimator.go	2026-12-04 09:28:58
-+++ b/eth/gasestimator/gasestimator.go	2026-12-05 14:35:53
+--- a/eth/gasestimator/gasestimator.go	2026-12-03 09:41:42
++++ b/eth/gasestimator/gasestimator.go	2026-12-07 19:40:29
 @@ -124,7 +124,14 @@
  	// tx field combos that bump the price up (e.g. unused access list items).
  	if len(call.Data) == 0 {
@@ -2406,7 +2436,7 @@ diff -ruN a/eth/gasestimator/gasestimator.go b/eth/gasestimator/gasestimator.go
  			}
 diff -ruN a/eth/gasestimator/gasestimator_ksarovar_test.go b/eth/gasestimator/gasestimator_ksarovar_test.go
 --- a/eth/gasestimator/gasestimator_ksarovar_test.go	1970-01-01 05:30:00
-+++ b/eth/gasestimator/gasestimator_ksarovar_test.go	2026-12-05 14:37:38
++++ b/eth/gasestimator/gasestimator_ksarovar_test.go	2026-12-07 19:40:29
 @@ -0,0 +1,60 @@
 +// Copyright 2026 The Ksarovar Authors
 +// This file is part of the Ksarovar fork of the go-ethereum library.
@@ -2469,8 +2499,8 @@ diff -ruN a/eth/gasestimator/gasestimator_ksarovar_test.go b/eth/gasestimator/ga
 +	}
 +}
 diff -ruN a/go.mod b/go.mod
---- a/go.mod	2026-12-04 09:28:57
-+++ b/go.mod	2026-12-05 14:01:30
+--- a/go.mod	2026-12-03 09:41:42
++++ b/go.mod	2026-12-07 19:40:29
 @@ -1,6 +1,6 @@
  module github.com/ethereum/go-ethereum
  
@@ -2480,8 +2510,8 @@ diff -ruN a/go.mod b/go.mod
  require (
  	github.com/Azure/azure-sdk-for-go/sdk/storage/azblob v1.2.0
 diff -ruN a/internal/ethapi/api.go b/internal/ethapi/api.go
---- a/internal/ethapi/api.go	2026-12-04 09:28:58
-+++ b/internal/ethapi/api.go	2026-12-05 15:41:47
+--- a/internal/ethapi/api.go	2026-12-03 09:41:42
++++ b/internal/ethapi/api.go	2026-12-07 19:40:29
 @@ -1100,6 +1100,11 @@
  	R                   *hexutil.Big                 `json:"r"`
  	S                   *hexutil.Big                 `json:"s"`
@@ -2517,7 +2547,7 @@ diff -ruN a/internal/ethapi/api.go b/internal/ethapi/api.go
  }
 diff -ruN a/internal/ethapi/api_ksarovar_test.go b/internal/ethapi/api_ksarovar_test.go
 --- a/internal/ethapi/api_ksarovar_test.go	1970-01-01 05:30:00
-+++ b/internal/ethapi/api_ksarovar_test.go	2026-12-05 15:41:47
++++ b/internal/ethapi/api_ksarovar_test.go	2026-12-07 19:40:29
 @@ -0,0 +1,70 @@
 +// Copyright 2026 The Ksarovar Authors
 +// This file is part of the Ksarovar fork of the go-ethereum library.
@@ -2590,8 +2620,8 @@ diff -ruN a/internal/ethapi/api_ksarovar_test.go b/internal/ethapi/api_ksarovar_
 +	}
 +}
 diff -ruN a/internal/version/ksarovar.go b/internal/version/ksarovar.go
---- a/internal/version/ksarovar.go	2026-12-05 14:33:18
-+++ b/internal/version/ksarovar.go	2026-12-04 09:38:58
+--- a/internal/version/ksarovar.go	1970-01-01 05:30:00
++++ b/internal/version/ksarovar.go	2026-12-07 19:40:29
 @@ -0,0 +1,29 @@
 +// Copyright 2026 The Ksarovar Authors
 +// This file is part of the Ksarovar fork of the go-ethereum library.
@@ -2623,8 +2653,8 @@ diff -ruN a/internal/version/ksarovar.go b/internal/version/ksarovar.go
 +	return vsn
 +}
 diff -ruN a/node/defaults.go b/node/defaults.go
---- a/node/defaults.go	2026-12-05 14:33:18
-+++ b/node/defaults.go	2026-12-04 09:38:39
+--- a/node/defaults.go	2026-12-03 09:41:42
++++ b/node/defaults.go	2026-12-07 19:40:29
 @@ -92,19 +92,19 @@
  	if home != "" {
  		switch runtime.GOOS {
@@ -2649,9 +2679,763 @@ diff -ruN a/node/defaults.go b/node/defaults.go
  		}
  	}
  	// As we cannot guess a stable location, return empty and handle later
+diff -ruN a/p2p/config.go b/p2p/config.go
+--- a/p2p/config.go	2026-12-03 09:41:42
++++ b/p2p/config.go	2026-12-12 15:21:19
+@@ -52,6 +52,11 @@
+ 	// Disabling is useful for protocol debugging (manual topology).
+ 	NoDiscovery bool
+ 
++	// AllowClassicalHandshake accepts peers that do not complete the Ksarovar
++	// hybrid post-quantum (secp256k1 + ML-KEM-768) RLPx handshake. Leave it
++	// off except during a rolling upgrade.
++	AllowClassicalHandshake bool `toml:",omitempty"`
++
+ 	// DiscoveryV4 specifies whether V4 discovery should be started.
+ 	DiscoveryV4 bool `toml:",omitempty"`
+ 
+diff -ruN a/p2p/config_toml.go b/p2p/config_toml.go
+--- a/p2p/config_toml.go	2026-12-03 09:41:42
++++ b/p2p/config_toml.go	2026-12-12 15:22:05
+@@ -16,31 +16,32 @@
+ // MarshalTOML marshals as TOML.
+ func (c Config) MarshalTOML() (interface{}, error) {
+ 	type Config struct {
+-		PrivateKey           *ecdsa.PrivateKey `toml:"-"`
+-		MaxPeers             int
+-		MaxPendingPeers      int `toml:",omitempty"`
+-		DialRatio            int `toml:",omitempty"`
+-		NoDiscovery          bool
+-		DiscoveryV4          bool   `toml:",omitempty"`
+-		DiscoveryV5          bool   `toml:",omitempty"`
+-		Name                 string `toml:"-"`
+-		BootstrapNodes       []*enode.Node
+-		BootstrapNodesV5     []*enode.Node `toml:",omitempty"`
+-		StaticNodes          []*enode.Node
+-		TrustedNodes         []*enode.Node
+-		NetRestrict          *netutil.Netlist `toml:",omitempty"`
+-		NodeDatabase         string           `toml:",omitempty"`
+-		Protocols            []Protocol       `toml:"-" json:"-"`
+-		ListenAddr           string
+-		ListenQUICAddr       string
+-		MaxBrowserPeers      int `toml:",omitempty"`
+-		MaxBrowserPeersPerIP int `toml:",omitempty"`
+-		DiscAddr             string
+-		NAT                  nat.Interface `toml:",omitempty"`
+-		Dialer               NodeDialer    `toml:"-"`
+-		NoDial               bool          `toml:",omitempty"`
+-		EnableMsgEvents      bool
+-		Logger               log.Logger `toml:"-"`
++		PrivateKey              *ecdsa.PrivateKey `toml:"-"`
++		MaxPeers                int
++		MaxPendingPeers         int `toml:",omitempty"`
++		DialRatio               int `toml:",omitempty"`
++		NoDiscovery             bool
++		AllowClassicalHandshake bool   `toml:",omitempty"`
++		DiscoveryV4             bool   `toml:",omitempty"`
++		DiscoveryV5             bool   `toml:",omitempty"`
++		Name                    string `toml:"-"`
++		BootstrapNodes          []*enode.Node
++		BootstrapNodesV5        []*enode.Node `toml:",omitempty"`
++		StaticNodes             []*enode.Node
++		TrustedNodes            []*enode.Node
++		NetRestrict             *netutil.Netlist `toml:",omitempty"`
++		NodeDatabase            string           `toml:",omitempty"`
++		Protocols               []Protocol       `toml:"-" json:"-"`
++		ListenAddr              string
++		ListenQUICAddr          string
++		MaxBrowserPeers         int `toml:",omitempty"`
++		MaxBrowserPeersPerIP    int `toml:",omitempty"`
++		DiscAddr                string
++		NAT                     nat.Interface `toml:",omitempty"`
++		Dialer                  NodeDialer    `toml:"-"`
++		NoDial                  bool          `toml:",omitempty"`
++		EnableMsgEvents         bool
++		Logger                  log.Logger `toml:"-"`
+ 	}
+ 	var enc Config
+ 	enc.PrivateKey = c.PrivateKey
+@@ -48,6 +49,7 @@
+ 	enc.MaxPendingPeers = c.MaxPendingPeers
+ 	enc.DialRatio = c.DialRatio
+ 	enc.NoDiscovery = c.NoDiscovery
++	enc.AllowClassicalHandshake = c.AllowClassicalHandshake
+ 	enc.DiscoveryV4 = c.DiscoveryV4
+ 	enc.DiscoveryV5 = c.DiscoveryV5
+ 	enc.Name = c.Name
+@@ -74,31 +76,32 @@
+ // UnmarshalTOML unmarshals from TOML.
+ func (c *Config) UnmarshalTOML(unmarshal func(interface{}) error) error {
+ 	type Config struct {
+-		PrivateKey           *ecdsa.PrivateKey `toml:"-"`
+-		MaxPeers             *int
+-		MaxPendingPeers      *int `toml:",omitempty"`
+-		DialRatio            *int `toml:",omitempty"`
+-		NoDiscovery          *bool
+-		DiscoveryV4          *bool   `toml:",omitempty"`
+-		DiscoveryV5          *bool   `toml:",omitempty"`
+-		Name                 *string `toml:"-"`
+-		BootstrapNodes       []*enode.Node
+-		BootstrapNodesV5     []*enode.Node `toml:",omitempty"`
+-		StaticNodes          []*enode.Node
+-		TrustedNodes         []*enode.Node
+-		NetRestrict          *netutil.Netlist `toml:",omitempty"`
+-		NodeDatabase         *string          `toml:",omitempty"`
+-		Protocols            []Protocol       `toml:"-" json:"-"`
+-		ListenAddr           *string
+-		ListenQUICAddr       *string
+-		MaxBrowserPeers      *int `toml:",omitempty"`
+-		MaxBrowserPeersPerIP *int `toml:",omitempty"`
+-		DiscAddr             *string
+-		NAT                  *configNAT `toml:",omitempty"`
+-		Dialer               NodeDialer `toml:"-"`
+-		NoDial               *bool      `toml:",omitempty"`
+-		EnableMsgEvents      *bool
+-		Logger               log.Logger `toml:"-"`
++		PrivateKey              *ecdsa.PrivateKey `toml:"-"`
++		MaxPeers                *int
++		MaxPendingPeers         *int `toml:",omitempty"`
++		DialRatio               *int `toml:",omitempty"`
++		NoDiscovery             *bool
++		AllowClassicalHandshake *bool   `toml:",omitempty"`
++		DiscoveryV4             *bool   `toml:",omitempty"`
++		DiscoveryV5             *bool   `toml:",omitempty"`
++		Name                    *string `toml:"-"`
++		BootstrapNodes          []*enode.Node
++		BootstrapNodesV5        []*enode.Node `toml:",omitempty"`
++		StaticNodes             []*enode.Node
++		TrustedNodes            []*enode.Node
++		NetRestrict             *netutil.Netlist `toml:",omitempty"`
++		NodeDatabase            *string          `toml:",omitempty"`
++		Protocols               []Protocol       `toml:"-" json:"-"`
++		ListenAddr              *string
++		ListenQUICAddr          *string
++		MaxBrowserPeers         *int `toml:",omitempty"`
++		MaxBrowserPeersPerIP    *int `toml:",omitempty"`
++		DiscAddr                *string
++		NAT                     *configNAT `toml:",omitempty"`
++		Dialer                  NodeDialer `toml:"-"`
++		NoDial                  *bool      `toml:",omitempty"`
++		EnableMsgEvents         *bool
++		Logger                  log.Logger `toml:"-"`
+ 	}
+ 	var dec Config
+ 	if err := unmarshal(&dec); err != nil {
+@@ -118,6 +121,9 @@
+ 	}
+ 	if dec.NoDiscovery != nil {
+ 		c.NoDiscovery = *dec.NoDiscovery
++	}
++	if dec.AllowClassicalHandshake != nil {
++		c.AllowClassicalHandshake = *dec.AllowClassicalHandshake
+ 	}
+ 	if dec.DiscoveryV4 != nil {
+ 		c.DiscoveryV4 = *dec.DiscoveryV4
+diff -ruN a/p2p/peer.go b/p2p/peer.go
+--- a/p2p/peer.go	2026-12-03 09:41:42
++++ b/p2p/peer.go	2026-12-12 15:24:48
+@@ -556,6 +556,7 @@
+ 		Inbound       bool   `json:"inbound"`
+ 		Trusted       bool   `json:"trusted"`
+ 		Static        bool   `json:"static"`
++		PostQuantum   bool   `json:"postQuantum"` // Ksarovar: hybrid ML-KEM-768 RLPx session
+ 	} `json:"network"`
+ 	Protocols map[string]interface{} `json:"protocols"` // Sub-protocol specific metadata fields
+ }
+@@ -583,6 +584,9 @@
+ 	info.Network.Inbound = p.rw.is(inboundConn)
+ 	info.Network.Trusted = p.rw.is(trustedConn)
+ 	info.Network.Static = p.rw.is(staticDialedConn)
++	if t, ok := p.rw.transport.(*rlpxTransport); ok {
++		info.Network.PostQuantum = t.conn.PostQuantum()
++	}
+ 
+ 	// Gather all the running protocol infos
+ 	for _, proto := range p.running {
+diff -ruN a/p2p/rlpx/rlpx.go b/p2p/rlpx/rlpx.go
+--- a/p2p/rlpx/rlpx.go	2026-12-03 09:41:42
++++ b/p2p/rlpx/rlpx.go	2026-12-12 15:21:04
+@@ -56,6 +56,10 @@
+ 	// Compression is enabled if they are non-nil.
+ 	snappyReadBuffer  []byte
+ 	snappyWriteBuffer []byte
++
++	// Ksarovar: hybrid post-quantum handshake policy and result.
++	allowClassical bool
++	postQuantum    bool
+ }
+ 
+ // sessionState contains the session keys.
+@@ -311,6 +315,10 @@
+ 	if err != nil {
+ 		return nil, err
+ 	}
++	if !h.hybrid() && !c.allowClassical {
++		return nil, errClassicalPeer
++	}
++	c.postQuantum = h.hybrid()
+ 	c.InitWithSecrets(sec)
+ 	c.session.rbuf = h.rbuf
+ 	c.session.wbuf = h.wbuf
+@@ -381,6 +389,7 @@
+ 	initNonce, respNonce []byte            // nonce
+ 	randomPrivKey        *ecies.PrivateKey // ecdhe-random
+ 	remoteRandomPub      *ecies.PublicKey  // ecdhe-random-pubk
++	hybridState                            // Ksarovar: ML-KEM-768 half
+ 
+ 	rbuf readBuffer
+ 	wbuf writeBuffer
+@@ -465,7 +474,7 @@
+ 		return err
+ 	}
+ 	h.remoteRandomPub, _ = importPublicKey(remoteRandomPub)
+-	return nil
++	return h.handleHybridAuth(msg)
+ }
+ 
+ // secrets is called after the handshake is completed.
+@@ -475,6 +484,7 @@
+ 	if err != nil {
+ 		return Secrets{}, err
+ 	}
++	ecdheSecret = h.hybridSecret(ecdheSecret)
+ 
+ 	// derive base secrets from ephemeral key agreement
+ 	sharedSecret := crypto.Keccak256(ecdheSecret, crypto.Keccak256(h.respNonce, h.initNonce))
+@@ -570,13 +580,19 @@
+ 	copy(msg.InitiatorPubkey[:], crypto.FromECDSAPub(&prv.PublicKey)[1:])
+ 	copy(msg.Nonce[:], h.initNonce)
+ 	msg.Version = 4
++	if err := h.offerHybrid(msg); err != nil {
++		return nil, err
++	}
+ 	return msg, nil
+ }
+ 
+ func (h *handshakeState) handleAuthResp(msg *authRespV4) (err error) {
+ 	h.respNonce = msg.Nonce[:]
+ 	h.remoteRandomPub, err = importPublicKey(msg.RandomPubkey[:])
+-	return err
++	if err != nil {
++		return err
++	}
++	return h.handleHybridResp(msg)
+ }
+ 
+ func (h *handshakeState) makeAuthResp() (msg *authRespV4, err error) {
+@@ -590,6 +606,9 @@
+ 	copy(msg.Nonce[:], h.respNonce)
+ 	copy(msg.RandomPubkey[:], exportPubkey(&h.randomPrivKey.PublicKey))
+ 	msg.Version = 4
++	if err := h.answerHybrid(msg); err != nil {
++		return nil, err
++	}
+ 	return msg, nil
+ }
+ 
+diff -ruN a/p2p/rlpx/rlpx_ksarovar.go b/p2p/rlpx/rlpx_ksarovar.go
+--- a/p2p/rlpx/rlpx_ksarovar.go	1970-01-01 05:30:00
++++ b/p2p/rlpx/rlpx_ksarovar.go	2026-12-12 15:20:52
+@@ -0,0 +1,177 @@
++// Copyright 2026 The Ksarovar Authors
++// This file is part of the go-ethereum library.
++//
++// The go-ethereum library is free software: you can redistribute it and/or modify
++// it under the terms of the GNU Lesser General Public License as published by
++// the Free Software Foundation, either version 3 of the License, or
++// (at your option) any later version.
++//
++// The go-ethereum library is distributed in the hope that it will be useful,
++// but WITHOUT ANY WARRANTY; without even the implied warranty of
++// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
++// GNU Lesser General Public License for more details.
++//
++// You should have received a copy of the GNU Lesser General Public License
++// along with the go-ethereum library. If not, see <http://www.gnu.org/licenses/>.
++
++// Ksarovar Phase 2a: hybrid post-quantum RLPx handshake.
++//
++// The RLPx v4 handshake derives the session keys from an ephemeral secp256k1
++// ECDH exchange. Anyone who records a session today and can later break
++// secp256k1 (a quantum computer running Shor's algorithm) can decrypt it.
++// Ksarovar adds an ML-KEM-768 (FIPS 203) key encapsulation to the same two
++// handshake messages, so no extra round trip is needed:
++//
++//	auth      initiator -> recipient: a fresh ML-KEM-768 encapsulation key
++//	auth-ack  recipient -> initiator: the ML-KEM-768 ciphertext for that key
++//
++// Both sides then replace the ECDH secret in the RLPx key schedule with
++//
++//	keccak256("ksarovar/rlpx/hybrid/v1" || ecdhe || mlkem || keccak256(ek) || keccak256(ct))
++//
++// so the session keys stay secret unless both secp256k1 and ML-KEM-768 are
++// broken. The ML-KEM values travel as the first EIP-8 extra list element of
++// a version 5 message; RLPx implementations without this change ignore it.
++//
++// By default a Ksarovar node refuses a peer that does not complete the hybrid
++// exchange. Conn.SetAllowClassical (geth flag --rlpx.allowclassical) accepts
++// such peers, for a rolling upgrade only.
++//
++// Node identities (the static secp256k1 node key, ENR and discovery) are not
++// changed here; post-quantum node identities are Phase 2b.
++
++package rlpx
++
++import (
++	"crypto/mlkem"
++	"errors"
++
++	"github.com/ethereum/go-ethereum/crypto"
++	"github.com/ethereum/go-ethereum/rlp"
++)
++
++const (
++	// hybridVersion is the auth/auth-ack version that carries the ML-KEM field.
++	hybridVersion = 5
++
++	// hybridLabel separates the hybrid key derivation from any other use of
++	// the same secrets.
++	hybridLabel = "ksarovar/rlpx/hybrid/v1"
++)
++
++var (
++	errClassicalPeer = errors.New("peer did not complete the hybrid post-quantum (ML-KEM-768) handshake")
++	errBadKEMField   = errors.New("invalid ML-KEM-768 field in handshake message")
++)
++
++// hybridState holds the ML-KEM half of the handshake.
++type hybridState struct {
++	kemKey        *mlkem.DecapsulationKey768 // initiator only
++	kemEncapKey   []byte                     // ek, as sent in auth
++	kemCiphertext []byte                     // ct, as sent in auth-ack
++	kemSecret     []byte                     // ML-KEM shared secret; nil for a classical handshake
++}
++
++// SetAllowClassical sets whether a peer that does not complete the hybrid
++// post-quantum key exchange is accepted. It must be called before Handshake.
++func (c *Conn) SetAllowClassical(allow bool) {
++	c.allowClassical = allow
++}
++
++// PostQuantum reports whether the session keys of this connection were derived
++// with the hybrid secp256k1 + ML-KEM-768 exchange. Valid after Handshake.
++func (c *Conn) PostQuantum() bool {
++	return c.postQuantum
++}
++
++// hybrid reports whether the ML-KEM exchange completed.
++func (h *handshakeState) hybrid() bool {
++	return h.kemSecret != nil
++}
++
++// offerHybrid generates the initiator's ML-KEM-768 key and attaches its
++// encapsulation key to the auth message.
++func (h *handshakeState) offerHybrid(msg *authMsgV4) error {
++	dk, err := mlkem.GenerateKey768()
++	if err != nil {
++		return err
++	}
++	ek := dk.EncapsulationKey().Bytes()
++	field, err := rlp.EncodeToBytes(ek)
++	if err != nil {
++		return err
++	}
++	h.kemKey, h.kemEncapKey = dk, ek
++	msg.Version = hybridVersion
++	msg.Rest = []rlp.RawValue{field}
++	return nil
++}
++
++// handleHybridAuth runs on the recipient. If the initiator offered an
++// encapsulation key, it encapsulates to it. A classical auth is left alone;
++// the policy check in Conn.Handshake decides whether it is accepted.
++func (h *handshakeState) handleHybridAuth(msg *authMsgV4) error {
++	if msg.Version < hybridVersion || len(msg.Rest) == 0 {
++		return nil
++	}
++	var ekBytes []byte
++	if err := rlp.DecodeBytes(msg.Rest[0], &ekBytes); err != nil || len(ekBytes) != mlkem.EncapsulationKeySize768 {
++		return errBadKEMField
++	}
++	ek, err := mlkem.NewEncapsulationKey768(ekBytes)
++	if err != nil {
++		return errBadKEMField
++	}
++	h.kemEncapKey = ekBytes
++	h.kemSecret, h.kemCiphertext = ek.Encapsulate()
++	return nil
++}
++
++// answerHybrid attaches the ML-KEM ciphertext to the auth-ack, if the
++// initiator offered the hybrid exchange.
++func (h *handshakeState) answerHybrid(msg *authRespV4) error {
++	if h.kemCiphertext == nil {
++		return nil
++	}
++	field, err := rlp.EncodeToBytes(h.kemCiphertext)
++	if err != nil {
++		return err
++	}
++	msg.Version = hybridVersion
++	msg.Rest = []rlp.RawValue{field}
++	return nil
++}
++
++// handleHybridResp runs on the initiator and decapsulates the recipient's
++// ciphertext. A classical auth-ack is left alone for the policy check.
++func (h *handshakeState) handleHybridResp(msg *authRespV4) error {
++	if h.kemKey == nil || msg.Version < hybridVersion || len(msg.Rest) == 0 {
++		return nil
++	}
++	var ct []byte
++	if err := rlp.DecodeBytes(msg.Rest[0], &ct); err != nil || len(ct) != mlkem.CiphertextSize768 {
++		return errBadKEMField
++	}
++	secret, err := h.kemKey.Decapsulate(ct)
++	if err != nil {
++		return errBadKEMField
++	}
++	h.kemCiphertext, h.kemSecret = ct, secret
++	return nil
++}
++
++// hybridSecret mixes the ML-KEM shared secret into the ECDH secret. For a
++// classical handshake it returns the ECDH secret unchanged, so the RLPx v4 key
++// schedule (and its test vectors) is unaffected.
++func (h *handshakeState) hybridSecret(ecdhe []byte) []byte {
++	if !h.hybrid() {
++		return ecdhe
++	}
++	return crypto.Keccak256(
++		[]byte(hybridLabel),
++		ecdhe,
++		h.kemSecret,
++		crypto.Keccak256(h.kemEncapKey),
++		crypto.Keccak256(h.kemCiphertext),
++	)
++}
+diff -ruN a/p2p/rlpx/rlpx_ksarovar_test.go b/p2p/rlpx/rlpx_ksarovar_test.go
+--- a/p2p/rlpx/rlpx_ksarovar_test.go	1970-01-01 05:30:00
++++ b/p2p/rlpx/rlpx_ksarovar_test.go	2026-12-12 15:21:55
+@@ -0,0 +1,298 @@
++// Copyright 2026 The Ksarovar Authors
++// This file is part of the go-ethereum library.
++//
++// The go-ethereum library is free software: you can redistribute it and/or modify
++// it under the terms of the GNU Lesser General Public License as published by
++// the Free Software Foundation, either version 3 of the License, or
++// (at your option) any later version.
++//
++// The go-ethereum library is distributed in the hope that it will be useful,
++// but WITHOUT ANY WARRANTY; without even the implied warranty of
++// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
++// GNU Lesser General Public License for more details.
++//
++// You should have received a copy of the GNU Lesser General Public License
++// along with the go-ethereum library. If not, see <http://www.gnu.org/licenses/>.
++
++package rlpx
++
++import (
++	"bytes"
++	"crypto/ecdsa"
++	"crypto/mlkem"
++	"errors"
++	"io"
++	"net"
++	"testing"
++
++	"github.com/ethereum/go-ethereum/crypto/ecies"
++	"github.com/ethereum/go-ethereum/rlp"
++)
++
++// Two patched nodes complete the hybrid exchange and can talk.
++func TestHybridHandshake(t *testing.T) {
++	p1, p2 := createPeers(t)
++	defer p1.Close()
++	defer p2.Close()
++	if !p1.PostQuantum() || !p2.PostQuantum() {
++		t.Fatalf("expected a post-quantum session, got initiator=%v recipient=%v", p1.PostQuantum(), p2.PostQuantum())
++	}
++	checkMsgReadWrite(t, p1, p2, 7, []byte("hybrid"))
++	checkMsgReadWrite(t, p2, p1, 8, []byte("both ways"))
++}
++
++// classicalInitiator runs an RLPx v4 initiator that does not offer ML-KEM,
++// like an unpatched node. It returns the secrets it derived.
++func classicalInitiator(conn io.ReadWriter, prv *ecdsa.PrivateKey, remote *ecdsa.PublicKey) (Secrets, *authRespV4, error) {
++	h := handshakeState{initiator: true, remote: ecies.ImportECDSAPublic(remote)}
++	msg, err := h.makeAuthMsg(prv)
++	if err != nil {
++		return Secrets{}, nil, err
++	}
++	msg.Version, msg.Rest = 4, nil
++	h.hybridState = hybridState{}
++	packet, err := h.sealEIP8(msg)
++	if err != nil {
++		return Secrets{}, nil, err
++	}
++	if _, err := conn.Write(packet); err != nil {
++		return Secrets{}, nil, err
++	}
++	resp := new(authRespV4)
++	respPacket, err := h.readMsg(resp, prv, conn)
++	if err != nil {
++		return Secrets{}, nil, err
++	}
++	if err := h.handleAuthResp(resp); err != nil {
++		return Secrets{}, nil, err
++	}
++	sec, err := h.secrets(packet, respPacket)
++	return sec, resp, err
++}
++
++// classicalRecipient runs an RLPx v4 recipient that ignores the ML-KEM offer,
++// like an unpatched node.
++func classicalRecipient(conn io.ReadWriter, prv *ecdsa.PrivateKey) (Secrets, error) {
++	var h handshakeState
++	auth := new(authMsgV4)
++	authPacket, err := h.readMsg(auth, prv, conn)
++	if err != nil {
++		return Secrets{}, err
++	}
++	auth.Version, auth.Rest = 4, nil // ignore the EIP-8 extra field
++	if err := h.handleAuthMsg(auth, prv); err != nil {
++		return Secrets{}, err
++	}
++	resp, err := h.makeAuthResp()
++	if err != nil {
++		return Secrets{}, err
++	}
++	respPacket, err := h.sealEIP8(resp)
++	if err != nil {
++		return Secrets{}, err
++	}
++	if _, err := conn.Write(respPacket); err != nil {
++		return Secrets{}, err
++	}
++	return h.secrets(authPacket, respPacket)
++}
++
++func TestClassicalInitiator(t *testing.T) {
++	for _, allow := range []bool{false, true} {
++		conn1, conn2 := net.Pipe()
++		key1, key2 := newkey(), newkey()
++		recipient := NewConn(conn2, nil)
++		recipient.SetAllowClassical(allow)
++
++		errc := make(chan error, 1)
++		go func() { _, err := recipient.Handshake(key2); errc <- err }()
++
++		sec, resp, err := classicalInitiator(conn1, key1, &key2.PublicKey)
++		if err != nil {
++			t.Fatalf("allow=%v: classical initiator: %v", allow, err)
++		}
++		if resp.Version != 4 || len(resp.Rest) != 0 {
++			t.Fatalf("allow=%v: recipient answered a classical auth with ML-KEM fields (version %d)", allow, resp.Version)
++		}
++		herr := <-errc
++		if !allow {
++			if !errors.Is(herr, errClassicalPeer) {
++				t.Fatalf("default policy: want errClassicalPeer, got %v", herr)
++			}
++			conn1.Close()
++			conn2.Close()
++			continue
++		}
++		if herr != nil {
++			t.Fatalf("allow=true: recipient rejected classical peer: %v", herr)
++		}
++		if recipient.PostQuantum() {
++			t.Fatal("classical session reported as post-quantum")
++		}
++		initiator := NewConn(conn1, nil)
++		initiator.InitWithSecrets(sec)
++		checkMsgReadWrite(t, recipient, initiator, 9, []byte("classical"))
++		conn1.Close()
++		conn2.Close()
++	}
++}
++
++func TestClassicalRecipient(t *testing.T) {
++	for _, allow := range []bool{false, true} {
++		conn1, conn2 := net.Pipe()
++		key1, key2 := newkey(), newkey()
++		initiator := NewConn(conn1, &key2.PublicKey)
++		initiator.SetAllowClassical(allow)
++
++		type result struct {
++			sec Secrets
++			err error
++		}
++		resc := make(chan result, 1)
++		go func() { s, err := classicalRecipient(conn2, key2); resc <- result{s, err} }()
++
++		_, herr := initiator.Handshake(key1)
++		res := <-resc
++		if res.err != nil {
++			t.Fatalf("allow=%v: classical recipient: %v", allow, res.err)
++		}
++		if !allow {
++			if !errors.Is(herr, errClassicalPeer) {
++				t.Fatalf("default policy: want errClassicalPeer, got %v", herr)
++			}
++			conn1.Close()
++			conn2.Close()
++			continue
++		}
++		if herr != nil {
++			t.Fatalf("allow=true: initiator rejected classical peer: %v", herr)
++		}
++		if initiator.PostQuantum() {
++			t.Fatal("classical session reported as post-quantum")
++		}
++		recipient := NewConn(conn2, nil)
++		recipient.InitWithSecrets(res.sec)
++		checkMsgReadWrite(t, recipient, initiator, 10, []byte("rolling upgrade"))
++		conn1.Close()
++		conn2.Close()
++	}
++}
++
++// A version 5 auth whose ML-KEM field is malformed is an error, not a silent
++// fallback to the classical handshake.
++func TestHybridMalformedAuth(t *testing.T) {
++	key1, key2 := newkey(), newkey()
++	bad := map[string][]byte{
++		"short key":    make([]byte, mlkem.EncapsulationKeySize768-1),
++		"long key":     make([]byte, mlkem.EncapsulationKeySize768+1),
++		"not a string": nil,
++	}
++	for name, field := range bad {
++		init := handshakeState{initiator: true, remote: ecies.ImportECDSAPublic(&key2.PublicKey)}
++		msg, err := init.makeAuthMsg(key1)
++		if err != nil {
++			t.Fatal(err)
++		}
++		if field == nil {
++			msg.Rest = []rlp.RawValue{{0xc0}} // empty list
++		} else {
++			enc, _ := rlp.EncodeToBytes(field)
++			msg.Rest = []rlp.RawValue{enc}
++		}
++		var recv handshakeState
++		if err := recv.handleAuthMsg(msg, key2); !errors.Is(err, errBadKEMField) {
++			t.Errorf("%s: want errBadKEMField, got %v", name, err)
++		}
++	}
++}
++
++func TestHybridMalformedResp(t *testing.T) {
++	key1, key2 := newkey(), newkey()
++	init := handshakeState{initiator: true, remote: ecies.ImportECDSAPublic(&key2.PublicKey)}
++	if _, err := init.makeAuthMsg(key1); err != nil {
++		t.Fatal(err)
++	}
++	resp := &authRespV4{Version: hybridVersion}
++	copy(resp.RandomPubkey[:], exportPubkey(&init.randomPrivKey.PublicKey))
++	enc, _ := rlp.EncodeToBytes(make([]byte, mlkem.CiphertextSize768-1))
++	resp.Rest = []rlp.RawValue{enc}
++	if err := init.handleAuthResp(resp); !errors.Is(err, errBadKEMField) {
++		t.Fatalf("want errBadKEMField, got %v", err)
++	}
++}
++
++// The hybrid handshake messages must fit the 2048-byte limit that every RLPx
++// implementation (including unpatched geth) applies, even with maximum padding.
++func TestHybridMessageSize(t *testing.T) {
++	key1, key2 := newkey(), newkey()
++	init := handshakeState{initiator: true, remote: ecies.ImportECDSAPublic(&key2.PublicKey)}
++	auth, err := init.makeAuthMsg(key1)
++	if err != nil {
++		t.Fatal(err)
++	}
++	var recv handshakeState
++	if err := recv.handleAuthMsg(auth, key2); err != nil {
++		t.Fatal(err)
++	}
++	ack, err := recv.makeAuthResp()
++	if err != nil {
++		t.Fatal(err)
++	}
++	const maxPadding = 199
++	for name, msg := range map[string]interface{}{"auth": auth, "auth-ack": ack} {
++		enc, err := rlp.EncodeToBytes(msg)
++		if err != nil {
++			t.Fatal(err)
++		}
++		if size := len(enc) + maxPadding + eciesOverhead; size > 2048 {
++			t.Errorf("%s: worst-case size %d exceeds 2048", name, size)
++		} else {
++			t.Logf("%s: worst-case size %d bytes", name, size)
++		}
++	}
++}
++
++// Both sides derive the same hybrid secret, it differs from the classical one,
++// and it depends on the ML-KEM secret.
++func TestHybridSecret(t *testing.T) {
++	key1, key2 := newkey(), newkey()
++	init := handshakeState{initiator: true, remote: ecies.ImportECDSAPublic(&key2.PublicKey)}
++	auth, err := init.makeAuthMsg(key1)
++	if err != nil {
++		t.Fatal(err)
++	}
++	var recv handshakeState
++	if err := recv.handleAuthMsg(auth, key2); err != nil {
++		t.Fatal(err)
++	}
++	ack, err := recv.makeAuthResp()
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err := init.handleAuthResp(ack); err != nil {
++		t.Fatal(err)
++	}
++	if !init.hybrid() || !recv.hybrid() {
++		t.Fatal("ML-KEM exchange did not complete")
++	}
++	if !bytes.Equal(init.kemSecret, recv.kemSecret) {
++		t.Fatal("ML-KEM secrets differ")
++	}
++	ecdhe := bytes.Repeat([]byte{0x42}, 32)
++	a, b := init.hybridSecret(ecdhe), recv.hybridSecret(ecdhe)
++	if !bytes.Equal(a, b) {
++		t.Fatal("hybrid secrets differ between initiator and recipient")
++	}
++	if bytes.Equal(a, ecdhe) {
++		t.Fatal("hybrid secret equals the ECDH secret")
++	}
++	recv.kemSecret = append([]byte(nil), recv.kemSecret...)
++	recv.kemSecret[0] ^= 1
++	if bytes.Equal(a, recv.hybridSecret(ecdhe)) {
++		t.Fatal("hybrid secret does not depend on the ML-KEM secret")
++	}
++	var classical handshakeState
++	if !bytes.Equal(classical.hybridSecret(ecdhe), ecdhe) {
++		t.Fatal("classical handshake must keep the RLPx v4 secret")
++	}
++}
+diff -ruN a/p2p/server.go b/p2p/server.go
+--- a/p2p/server.go	2026-12-03 09:41:42
++++ b/p2p/server.go	2026-12-12 15:21:19
+@@ -374,7 +374,12 @@
+ 		return errors.New("Server.PrivateKey must be set to a non-nil key")
+ 	}
+ 	if srv.newTransport == nil {
+-		srv.newTransport = newRLPX
++		allowClassical := srv.AllowClassicalHandshake
++		srv.newTransport = func(fd net.Conn, dialDest *ecdsa.PublicKey) transport {
++			t := newRLPX(fd, dialDest).(*rlpxTransport)
++			t.conn.SetAllowClassical(allowClassical)
++			return t
++		}
+ 	}
+ 	if srv.listenFunc == nil {
+ 		srv.listenFunc = net.Listen
 diff -ruN a/params/chainspecs/ksarovar.json b/params/chainspecs/ksarovar.json
---- a/params/chainspecs/ksarovar.json	2026-12-05 14:33:18
-+++ b/params/chainspecs/ksarovar.json	2026-12-05 13:53:43
+--- a/params/chainspecs/ksarovar.json	1970-01-01 05:30:00
++++ b/params/chainspecs/ksarovar.json	2026-12-07 19:40:29
 @@ -0,0 +1,34 @@
 +{
 +  "chainName": "ksarovar",
@@ -2688,8 +3472,8 @@ diff -ruN a/params/chainspecs/ksarovar.json b/params/chainspecs/ksarovar.json
 +  "depositContractAddress": "0x00000000219ab540356cBB839Cbe05303d7705Fa"
 +}
 diff -ruN a/params/config.go b/params/config.go
---- a/params/config.go	2026-12-05 14:33:18
-+++ b/params/config.go	2026-12-05 13:53:22
+--- a/params/config.go	2026-12-03 09:41:42
++++ b/params/config.go	2026-12-07 19:40:29
 @@ -340,6 +340,12 @@
  
  	PBTTime *uint64 `json:"binaryTrieTime,omitempty"` // EIP-8297 partitioned binary tree switch time (nil = no fork, 0 = already on the tree)
@@ -2772,8 +3556,8 @@ diff -ruN a/params/config.go b/params/config.go
  	}
  }
 diff -ruN a/params/config_ksarovar.go b/params/config_ksarovar.go
---- a/params/config_ksarovar.go	2026-12-05 14:33:18
-+++ b/params/config_ksarovar.go	2026-12-05 13:53:43
+--- a/params/config_ksarovar.go	1970-01-01 05:30:00
++++ b/params/config_ksarovar.go	2026-12-07 19:40:29
 @@ -0,0 +1,175 @@
 +// Copyright 2026 The Ksarovar Authors
 +// This file is part of the Ksarovar fork of the go-ethereum library.
@@ -2951,8 +3735,8 @@ diff -ruN a/params/config_ksarovar.go b/params/config_ksarovar.go
 +	return nil
 +}
 diff -ruN a/params/config_ksarovar_test.go b/params/config_ksarovar_test.go
---- a/params/config_ksarovar_test.go	2026-12-05 14:33:18
-+++ b/params/config_ksarovar_test.go	2026-12-05 14:17:18
+--- a/params/config_ksarovar_test.go	1970-01-01 05:30:00
++++ b/params/config_ksarovar_test.go	2026-12-07 19:40:29
 @@ -0,0 +1,129 @@
 +// Copyright 2026 The Ksarovar Authors
 +// This file is part of the Ksarovar fork of the go-ethereum library.
@@ -3085,7 +3869,7 @@ diff -ruN a/params/config_ksarovar_test.go b/params/config_ksarovar_test.go
 +}
 diff -ruN a/params/protocol_params_ksarovar.go b/params/protocol_params_ksarovar.go
 --- a/params/protocol_params_ksarovar.go	1970-01-01 05:30:00
-+++ b/params/protocol_params_ksarovar.go	2026-12-05 14:14:28
++++ b/params/protocol_params_ksarovar.go	2026-12-07 19:40:29
 @@ -0,0 +1,55 @@
 +// Copyright 2026 The Ksarovar Authors
 +// This file is part of the Ksarovar fork of the go-ethereum library.
@@ -3143,8 +3927,8 @@ diff -ruN a/params/protocol_params_ksarovar.go b/params/protocol_params_ksarovar
 +	MLDSAVerifyPerWordGas uint64 = 6 // per 32-byte message word (hashing), as in EIP-8355
 +)
 diff -ruN a/version/ksarovar.go b/version/ksarovar.go
---- a/version/ksarovar.go	2026-12-05 14:33:18
-+++ b/version/ksarovar.go	2026-12-04 09:38:58
+--- a/version/ksarovar.go	1970-01-01 05:30:00
++++ b/version/ksarovar.go	2026-12-07 19:40:29
 @@ -0,0 +1,13 @@
 +// Copyright 2026 The Ksarovar Authors
 +// This file is part of the Ksarovar fork of the go-ethereum library.

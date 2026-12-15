@@ -56,6 +56,10 @@ type Conn struct {
 	// Compression is enabled if they are non-nil.
 	snappyReadBuffer  []byte
 	snappyWriteBuffer []byte
+
+	// Ksarovar: hybrid post-quantum handshake policy and result.
+	allowClassical bool
+	postQuantum    bool
 }
 
 // sessionState contains the session keys.
@@ -311,6 +315,10 @@ func (c *Conn) Handshake(prv *ecdsa.PrivateKey) (*ecdsa.PublicKey, error) {
 	if err != nil {
 		return nil, err
 	}
+	if !h.hybrid() && !c.allowClassical {
+		return nil, errClassicalPeer
+	}
+	c.postQuantum = h.hybrid()
 	c.InitWithSecrets(sec)
 	c.session.rbuf = h.rbuf
 	c.session.wbuf = h.wbuf
@@ -381,6 +389,7 @@ type handshakeState struct {
 	initNonce, respNonce []byte            // nonce
 	randomPrivKey        *ecies.PrivateKey // ecdhe-random
 	remoteRandomPub      *ecies.PublicKey  // ecdhe-random-pubk
+	hybridState                            // Ksarovar: ML-KEM-768 half
 
 	rbuf readBuffer
 	wbuf writeBuffer
@@ -465,7 +474,7 @@ func (h *handshakeState) handleAuthMsg(msg *authMsgV4, prv *ecdsa.PrivateKey) er
 		return err
 	}
 	h.remoteRandomPub, _ = importPublicKey(remoteRandomPub)
-	return nil
+	return h.handleHybridAuth(msg)
 }
 
 // secrets is called after the handshake is completed.
@@ -475,6 +484,7 @@ func (h *handshakeState) secrets(auth, authResp []byte) (Secrets, error) {
 	if err != nil {
 		return Secrets{}, err
 	}
+	ecdheSecret = h.hybridSecret(ecdheSecret)
 
 	// derive base secrets from ephemeral key agreement
 	sharedSecret := crypto.Keccak256(ecdheSecret, crypto.Keccak256(h.respNonce, h.initNonce))
@@ -570,13 +580,19 @@ func (h *handshakeState) makeAuthMsg(prv *ecdsa.PrivateKey) (*authMsgV4, error) 
 	copy(msg.InitiatorPubkey[:], crypto.FromECDSAPub(&prv.PublicKey)[1:])
 	copy(msg.Nonce[:], h.initNonce)
 	msg.Version = 4
+	if err := h.offerHybrid(msg); err != nil {
+		return nil, err
+	}
 	return msg, nil
 }
 
 func (h *handshakeState) handleAuthResp(msg *authRespV4) (err error) {
 	h.respNonce = msg.Nonce[:]
 	h.remoteRandomPub, err = importPublicKey(msg.RandomPubkey[:])
-	return err
+	if err != nil {
+		return err
+	}
+	return h.handleHybridResp(msg)
 }
 
 func (h *handshakeState) makeAuthResp() (msg *authRespV4, err error) {
@@ -590,6 +606,9 @@ func (h *handshakeState) makeAuthResp() (msg *authRespV4, err error) {
 	copy(msg.Nonce[:], h.respNonce)
 	copy(msg.RandomPubkey[:], exportPubkey(&h.randomPrivKey.PublicKey))
 	msg.Version = 4
+	if err := h.answerHybrid(msg); err != nil {
+		return nil, err
+	}
 	return msg, nil
 }
 

@@ -2,7 +2,7 @@
 
 > **Two generations of the network are covered here.** §1–§10 (2026-12-04)
 > describe the original network, which used Ethereum's ECDSA transactions.
-> §11–§13 (2026-12-05) and §14 (2026-12-12) describe the current network after the switch to
+> §11–§13 (2026-12-05) and §14–§15 (2026-12-12) describe the current network after the switch to
 > post-quantum ML-DSA-44 transactions ([POST-QUANTUM.md](POST-QUANTUM.md)),
 > with a new genesis, and the browser wallet ([WALLET.md](WALLET.md)). Where
 > §1–§10 mention ECDSA signing, MetaMask, `forge create`, Hardhat deployment or
@@ -306,3 +306,55 @@ programs on this machine, so the explorer ran on 4331 and the faucet on 3010):
 | `gen-genesis.sh` stopped with prysmctl `file already exists without proper 0600 permissions` after the project was copied (file modes reset) | the script removes its previous CL outputs before calling prysmctl; `secrets/` modes restored to 0700/0600; troubleshooting row added to guide 05 |
 | `failure-scenarios.sh` scenario 2 and `new-validators.sh` judged rewards from balances. With 0x01 credentials and only 65 validators, the excess above 32 KSR is swept to the execution layer every minute or so, so an online validator's balance can shrink (validator 0: 32.000002088 → 32.000000696 KSR) and a new validator stays at exactly 32 KSR | both scripts read `/eth/v1/beacon/rewards/attestations`; `new-validators.sh` also accepts 0 during an inactivity leak (correct votes earn nothing then; missed votes are negative). `failure-scenarios.sh` takes scenario numbers (`[1] [2] [3]`) |
 | Wallet's built-in devnet pointed its explorer and faucet links at a remote URL | now `http://127.0.0.1:4321` and `http://127.0.0.1:3000`, as documented |
+
+## 15. Phase 2a: post-quantum key exchange between nodes (2026-12-12)
+
+Same machine and toolchain as §14. Client `ksarovar/v1.17.11-stable-ksr0.1.0`
+with the Phase 2a changes ([POST-QUANTUM.md §12](POST-QUANTUM.md)): hybrid
+secp256k1 + ML-KEM-768 RLPx handshake on the execution layer, and beacon nodes
+that dial each other over QUIC (TLS 1.3, X25519MLKEM768).
+
+**Networks.** Two fresh genesis runs from the existing keys, `ksr-check`
+**23/23** both times: genesis time 1797069509 (EL genesis `0x107f9a…a5cf59`),
+then, after the stall described below, genesis time 1797073002 (EL genesis
+`0xff6f62…970ddd`). 4 nodes, 64 validators, 3 EL + 3 CL peers each.
+
+| Check | Result |
+|---|---|
+| `p2p/rlpx` unit tests, including the 7 new hybrid tests (hybrid handshake, classical initiator and recipient refused, malformed auth/ack, worst-case message sizes, secret derivation) and the upstream EIP-8 vectors | **12/12** pass. Worst-case sizes: auth 1,669 B, ack 1,506 B (limit 2,048 B) |
+| Node packages: `p2p`, `p2p/enode`, `p2p/discover` (+ `v4wire`, `v5wire`), `cmd/devp2p` (+ `ethtest`), `cmd/utils`, `node`, `cmd/geth` | pass. `cmd/geth` `TestConsoleWelcome` needs a short `TMPDIR` (see below) |
+| Tools module (`go vet`, `go test ./...`), including `ksr-p2pkeys` QUIC addresses | pass; `go.mod`/`go.sum` unchanged |
+| `p2p/config_toml.go` | identical to `gencodec` output |
+| `patches/ksarovar-geth-v1.17.11.patch` regenerated | 48 files, +2,965/−79 (was 41 files, +2,423/−26); only the 7 expected `p2p`/flag files added |
+| EL links (`admin_peers`) | all 6 links `network.postQuantum: true`; no node runs `--rlpx.allowclassical` |
+| CL links, TLS probe against each beacon node's QUIC port | as server, **4/4** nodes negotiated TLS 1.3 with X25519MLKEM768. As client, node4 offered X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024, X25519, P256, P384, P521 and negotiated X25519MLKEM768 |
+| `tests/e2e/pq-p2p.sh` (new) | **17/17** on the first network after the rolling switch and after a full restart; **17/17** on the second network before and after the failure scenarios |
+| `tests/e2e/rpc-contracts.sh` | first network 41/43 (started at genesis, see below), rerun **43/43**; second network **43/43** |
+| `tests/e2e/pq-verifier.sh` | **9/9** (both networks) |
+| **Finality** (first network) | epoch 2 finalized at about 15:55, epoch 3 at about 16:00. Participation: epoch 2 57/64, epoch 3 60/64 correct source (52/64 fully correct); epoch 1 4/64 because the nodes were being restarted |
+| `tests/e2e/failure-scenarios.sh 1 3` (second network) | **10/10**. Scenario 1 (node4 down, 48/64 validators): finality 2 → 4, blocks continued (slot 128 → 192), node4 resynced to the same block 180 hash. Scenario 3 (node3 + node4 down, 50%): finality stalled 4 → 4 over 3 epochs while blocks continued (slot 197 → 294), then resumed 4 → 9 after restart; all 4 nodes agree on the finalized checkpoint. Beacon links came back over QUIC after each restart |
+
+**Apps and tooling on the Phase 2a network** (second network; explorer on port
+4331 and faucet on 3010, because 4321 and 3000 were taken by other programs):
+
+| Check | Result |
+|---|---|
+| Ksarovar Wallet (`npm test`, real Chrome) | **43/43** |
+| Ksarovar Faucet (contract redeployed on the new genesis, `npm test`) | **10/10** (payout type `0x10`, cooldown enforced by the contract, JS-signed transfer 92,712 gas, direct `claim()`) |
+| Ksarovar Explorer (headless Chrome) | dashboard, block, transaction, address and `#/quantum` pages render without errors; the transaction page re-verified the ML-DSA-44 signature in the browser and matched `keccak256(publicKey)[12:]` to the sender; `#/quantum` verified 10/10 recent signatures (2–15 ms each) |
+| Developer docs (`npm ci`, `npm run build`) | build passes with broken links and anchors set to fail; the Phase 2a pages carry the new content |
+| Website (`node build.mjs`, served on 3200) | 5 pages, sitemap, robots and the whitepaper PDF: 200; unknown page: 404; bundled PDF identical to the whitepaper build; all 22 links to the docs (with anchors) resolve |
+| Go tools (`go vet`, `go test ./...`) | pass |
+| Solidity (`forge test`) | **10/10** |
+| `tests/e2e/accounting.py` | 4/4 operator balances exact |
+| Validator deposit (`deposit.sh` + `new-validators.sh`) | deposit sent (block 368); the follow-up run was stopped before activation. Not repeated: it passed in §14 and Phase 2a does not touch the deposit path |
+
+**Defects and observations.**
+
+| Finding | Status |
+|---|---|
+| After switching the transport node by node, two beacon links stayed one-sided (node1→node2, node3→node4); `pq-p2p.sh` still passed (every node had QUIC peers) | a full restart gave a complete two-way QUIC mesh; documented in POST-QUANTUM.md §12.4 |
+| `rpc-contracts.sh` failed 2 checks when started right at genesis (`eth_blockNumber` 0; no propagation to node2) | the script now waits up to 3 minutes for every node to reach block 2 |
+| `cmd/geth` `TestConsoleWelcome` fails when `TMPDIR` is inside the project: the IPC path exceeds the 104-byte macOS limit | environment only; passes with a shorter `TMPDIR` |
+| **A 10-second stop/start of all nodes stalled the first network** (head stuck at slot 128, block 59, while the ELs were at block 97; geth `Ignoring beacon update to old head while syncing`, Prysm `Could not build block … nil payload`). Same signature as §7; not caused by Phase 2a | the docs said a quick full restart was safe; corrected (guides 01, 02, 05, ARCHITECTURE.md §7, developer docs). Recovery was a new genesis (the second network) |
+| Prysm cannot be told to refuse classical links: TCP (Noise, X25519) stays available; Prysm only has `--disable-quic` | not fixed; production firewalls open only 13100/udp (13000/tcp only with `CL_PEER_TRANSPORT=tcp`). Enforcement in Prysm is a follow-up |

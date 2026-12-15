@@ -26,7 +26,7 @@ set -euo pipefail
 source "$(dirname "$0")/env.sh"
 source "$KSR_NET_ENV"
 # Optional per-machine overrides (production): BIND_ADDRESS, P2P_HOST,
-# NETRESTRICT, RPC_ADDRESS, PORT_OFFSET, DEV_RPC_NODE, EXTRA_EL_FLAGS, ...
+# NETRESTRICT, RPC_ADDRESS, PORT_OFFSET, DEV_RPC_NODE, CL_PEER_TRANSPORT, EXTRA_EL_FLAGS, ...
 SERVER_ENV="$KSR_ROOT/configs/network/server.env"
 [[ -f "$SERVER_ENV" ]] && source "$SERVER_ENV"
 
@@ -36,6 +36,7 @@ RPC_ADDRESS="${RPC_ADDRESS:-127.0.0.1}"            # JSON-RPC bind address (keep
 DEV_RPC_NODE="${DEV_RPC_NODE-1}"                   # node with WebSocket + CORS "*" ("" = none)
 EXTRA_EL_FLAGS="${EXTRA_EL_FLAGS:-}"               # appended to the EL command line
 EXTRA_CL_FLAGS="${EXTRA_CL_FLAGS:-}"
+CL_PEER_TRANSPORT="${CL_PEER_TRANSPORT:-quic}"     # quic (hybrid post-quantum TLS 1.3) | tcp
 EXTRA_VC_FLAGS="${EXTRA_VC_FLAGS:-}"
 
 GEN="$KSR_GEN"; SECRETS="$KSR_ROOT/secrets"; NET="$KSR_NETDIR"
@@ -48,6 +49,15 @@ d=json.load(open(sys.argv[1]))
 for k in sys.argv[2:]: d=d[k]
 print(d)' "$@"; }
 peerf() { json "$P2P_JSON" "node$1" "$2"; }
+# The address the consensus layer dials node $1 at. QUIC by default: it runs on
+# TLS 1.3 with the hybrid X25519MLKEM768 key exchange (post-quantum, Phase 2a);
+# libp2p over TCP (Noise) is classical X25519 only. CL_PEER_TRANSPORT=tcp in
+# server.env falls back to TCP, e.g. where UDP is blocked.
+cl_peer() {
+  local a=""
+  [[ "$CL_PEER_TRANSPORT" != tcp ]] && a="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["node"+sys.argv[2]].get("cl_multiaddr_quic",""))' "$P2P_JSON" "$1")"
+  if [[ -n "$a" ]]; then echo "$a"; else peerf "$1" cl_multiaddr; fi
+}
 # All node numbers in the peer table, ascending.
 table_nodes() { python3 -c 'import json,sys; print(" ".join(str(n) for n in sorted(int(k[4:]) for k in json.load(open(sys.argv[1])) if k.startswith("node"))))' "$P2P_JSON"; }
 init_default() { local n; for n in $(table_nodes); do [[ -d "$SECRETS/p2p/node$n" ]] && echo "$n"; done; }
@@ -156,7 +166,7 @@ cl_cmd() {
     --execution-endpoint "http://127.0.0.1:$(port "$EL_AUTH_PORT_BASE" "$n")"
     --jwt-secret "$SECRETS/jwt/node$n.hex"
     --no-discovery)
-  for m in $(others "$n"); do CMD+=(--peer "$(peerf "$m" cl_multiaddr)"); done
+  for m in $(others "$n"); do CMD+=(--peer "$(cl_peer "$m")"); done
   CMD+=(--p2p-priv-key "$SECRETS/p2p/node$n/cl-p2p-key"
     --p2p-host-ip "$P2P_HOST" --p2p-local-ip "$BIND_ADDRESS"
     --p2p-tcp-port "$(port "$CL_P2P_TCP_PORT_BASE" "$n")"
