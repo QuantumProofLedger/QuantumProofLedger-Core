@@ -26,8 +26,13 @@ const (
 
 // DepositLogToRequest unpacks a serialized DepositEvent.
 func DepositLogToRequest(data []byte) ([]byte, error) {
+	// Ksarovar: a network runs one of two deposit contracts. Their events have
+	// the same signature (so the same topic) and differ in length.
+	if len(data) == pqDepositLogSize {
+		return pqDepositLogToRequest(data), nil
+	}
 	if len(data) != 576 {
-		return nil, fmt.Errorf("deposit wrong length: want 576, have %d", len(data))
+		return nil, fmt.Errorf("deposit wrong length: want 576 (BLS) or %d (ML-DSA-44), have %d", pqDepositLogSize, len(data))
 	}
 
 	request := make([]byte, depositRequestSize)
@@ -61,4 +66,38 @@ func DepositLogToRequest(data []byte) ([]byte, error) {
 	// Index is 8 bytes.
 	copy(request[indexOffset:], data[b:b+8])
 	return request, nil
+}
+
+// Ksarovar post-quantum Phase 3b: the DepositEvent of
+// contracts/src/KsarovarDepositContract.sol carries a 1312-byte ML-DSA-44
+// public key and a 2452-byte signature entry (validator ID || ML-DSA-44
+// signature). Its EIP-6110 request is the SSZ DepositRequest of the patched
+// beacon chain: pubkey(1312) || withdrawal_credentials(32) || amount(8) ||
+// signature(2452) || index(8).
+const (
+	pqPubkeySize     = 1312
+	pqSignatureSize  = 2452
+	pqDepositReqSize = pqPubkeySize + 32 + 8 + pqSignatureSize + 8 // 3812
+	pqDepositLogSize = 32*5 + (32 + pqPubkeySize) + (32 + 32) + (32 + 32) + (32 + (pqSignatureSize+31)/32*32) + (32 + 32)
+	pqPubkeyAt       = 32*5 + 32
+	pqWithdrawalAt   = pqPubkeyAt + pqPubkeySize + 32
+	pqAmountAt       = pqWithdrawalAt + 32 + 32
+	pqSignatureAt    = pqAmountAt + 32 + 32
+	pqIndexAt        = pqSignatureAt + (pqSignatureSize+31)/32*32 + 32
+	PQDepositLogSize = pqDepositLogSize
+	PQDepositReqSize = pqDepositReqSize
+)
+
+// pqDepositLogToRequest unpacks an ABI-encoded DepositEvent of the ML-DSA-44
+// deposit contract (len(data) == pqDepositLogSize). The contract emits the five
+// byte strings in order, each length-prefixed and padded to 32 bytes, so the
+// offsets are fixed.
+func pqDepositLogToRequest(data []byte) []byte {
+	r := make([]byte, 0, pqDepositReqSize)
+	r = append(r, data[pqPubkeyAt:pqPubkeyAt+pqPubkeySize]...)
+	r = append(r, data[pqWithdrawalAt:pqWithdrawalAt+32]...)
+	r = append(r, data[pqAmountAt:pqAmountAt+8]...)
+	r = append(r, data[pqSignatureAt:pqSignatureAt+pqSignatureSize]...)
+	r = append(r, data[pqIndexAt:pqIndexAt+8]...)
+	return r
 }

@@ -19,7 +19,7 @@
 set -euo pipefail
 source "$(dirname "$0")/../../scripts/env.sh"
 source "$KSR_NET_ENV"
-[[ -f "$KSR_ROOT/configs/network/server.env" ]] && source "$KSR_ROOT/configs/network/server.env"
+[[ -f "$KSR_SERVER_ENV" ]] && source "$KSR_SERVER_ENV"
 export HOME="$KSR_TOOLCHAIN/home"   # geth attach must not create ~/Library/Ksarovar
 cd "$KSR_ROOT"
 
@@ -28,6 +28,9 @@ expect() { # name got want
   if [[ "$2" == "$3" ]]; then pass=$((pass + 1)); echo "  PASS  $1 ($2)"; else fail=$((fail + 1)); echo "  FAIL  $1 (got $2, want $3)"; fi
 }
 port() { echo $(( $1 + ($2 - 1) * PORT_OFFSET )); }
+# Run JS in node $1's EL console. The IPC path is given relative to el/: in a
+# deep folder the absolute path is longer than a Unix socket path may be.
+attach_exec() { (cd "$KSR_NETDIR/node$1/el" && "$KSR_ROOT/bin/ksarovar" attach --exec "$2" ../el/ksarovar.ipc); }
 
 NODES=()
 for d in "$KSR_NETDIR"/node*/el; do [[ -d "$d" ]] && NODES+=("$(basename "$(dirname "$d")" | sed 's/node//')"); done
@@ -37,17 +40,16 @@ echo "==> ${#NODES[@]} nodes: ${NODES[*]}"
 
 echo "==> execution layer (RLPx, hybrid secp256k1 + ML-KEM-768, ML-DSA-44 identities)"
 for n in "${NODES[@]}"; do
-  ipc="$KSR_NETDIR/node$n/el/ksarovar.ipc"
-  r=$(bin/ksarovar attach --exec \
+  r=$(attach_exec "$n" \
     'JSON.stringify({n: admin.peers.length, pq: admin.peers.filter(function(p){return p.network.postQuantum}).length})' \
-    "$ipc" 2>/dev/null | python3 -c 'import json,sys; d=json.loads(json.loads(sys.stdin.read())); print(d["n"], d["pq"])' || echo "0 0")
+    2>/dev/null | python3 -c 'import json,sys; d=json.loads(json.loads(sys.stdin.read())); print(d["n"], d["pq"])' || echo "0 0")
   read -r total pq <<<"$r"
   expect "node$n EL peers" "$total" "$WANT"
   expect "node$n EL post-quantum peers" "$pq" "$total"
   # The peer table is the reference: enode public key -> pqid.
-  ids=$(bin/ksarovar attach --exec \
+  ids=$(attach_exec "$n" \
     'JSON.stringify({self: admin.nodeInfo.enode, peers: admin.peers.map(function(p){return [p.enode, p.network.pqIdentity || ""]})})' \
-    "$ipc" 2>/dev/null | python3 -c '
+    2>/dev/null | python3 -c '
 import json, re, sys
 key = lambda url: re.match(r"enode://([0-9a-f]{128})@", url).group(1)
 pqid = lambda url: (re.search(r"[?&]pqid=([0-9a-f]{64})", url) or [None, ""])[1]

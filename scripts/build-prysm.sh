@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
-# Build bin/ksarovar-beacon: Prysm's beacon node with ML-DSA-44 libp2p
-# identities (post-quantum Phase 2b). The stock release stays in bin/beacon-chain.
+# Build Ksarovar's consensus binaries from Prysm plus patches/prysm:
+#   bin/ksarovar-beacon     beacon node: ML-DSA-44 libp2p identities (post-quantum
+#                           Phase 2b) and ML-DSA-44 validator signatures (Phase 3b)
+#   bin/ksarovar-validator  validator client that signs with ML-DSA-44
+#   bin/ksarovar-prysmctl   prysmctl for ML-DSA-44 genesis states
+#   bin/ksarovar-valkeys    ML-DSA-44 validator keys, wallets and deposit data
+# Phase 3b replaces BLS everywhere (crypto/bls delegates to crypto/pqvalidator),
+# so the stock bin/beacon-chain, bin/validator and bin/prysmctl cannot join a
+# Phase 3b network. They stay for the Phase 2 layout.
 #
 #   scripts/build-prysm.sh          fetch, patch and build (called by scripts/build.sh)
 #   scripts/build-prysm.sh test     run the tests of the patched packages
@@ -73,20 +80,33 @@ prepare() {
 
 case "${1:-build}" in
   build)
-    echo "==> Building ksarovar-beacon (Prysm $TAG + patches/prysm)"
+    echo "==> Building ksarovar-beacon, -validator, -prysmctl, -valkeys (Prysm $TAG + patches/prysm)"
     prepare
     v=github.com/OffchainLabs/prysm/v7/runtime/version
-    (cd "$SRC/b/prysm" && ksr_go build -trimpath -buildvcs=false \
-      -ldflags "-X $v.gitTag=$TAG -X $v.gitCommit=ksarovar-$(patch_id | cut -c1-12) -X $v.buildDate=reproducible" \
-      -o "$OUT" ./cmd/beacon-chain)
+    for t in beacon:beacon-chain validator:validator prysmctl:prysmctl valkeys:ksarovar-valkeys; do
+      bin="$KSR_ROOT/bin/ksarovar-${t%%:*}"
+      (cd "$SRC/b/prysm" && ksr_go build -trimpath -buildvcs=false \
+        -ldflags "-X $v.gitTag=$TAG -X $v.gitCommit=ksarovar-$(patch_id | cut -c1-12) -X $v.buildDate=reproducible" \
+        -o "$bin" "./cmd/${t#*:}")
+      echo "    ${bin#"$KSR_ROOT"/}  sha256 $(sha "$bin")"
+    done
     "$OUT" --version | sed 's/^/    /'
-    echo "    sha256 $(sha "$OUT")"
     ;;
   test)
     prepare
     (cd "$SRC/b/go-libp2p" && ksr_go test ./core/crypto/ ./core/peer/ ./p2p/security/... ./p2p/transport/quic/)
-    (cd "$SRC/b/prysm" && ksr_go test ./beacon-chain/p2p/ ./cmd/beacon-chain/)
+    (cd "$SRC/b/prysm" && ksr_go test ./beacon-chain/p2p/ ./cmd/beacon-chain/ ./crypto/pqvalidator/)
     (cd "$SRC/b/prysm" && ksr_go test -run "NobodyAhead|TestService_" ./beacon-chain/sync/initial-sync/)
+    # Phase 3b: the consensus packages whose upstream tests still apply with
+    # ML-DSA-44 keys and entry lists. Upstream tests that carry BLS test vectors
+    # or 48/96-byte fixtures (crypto/bls, the fuzz regressions, deposit and
+    # request fixtures, Gloas) are left out; patches/prysm/README.md lists them.
+    (cd "$SRC/b/prysm" && ksr_go test ./config/fieldparams/ ./beacon-chain/core/helpers/ \
+      ./beacon-chain/core/transition/ ./beacon-chain/core/epoch/... ./beacon-chain/core/fulu/ \
+      ./beacon-chain/core/requests/ ./runtime/interop/)
+    (cd "$SRC/b/prysm" && ksr_go test -skip "BeaconFuzzIssue" ./beacon-chain/core/blocks/)
+    (cd "$SRC/b/prysm" && ksr_go test -run "Ksarovar" ./encoding/bytesutil/ ./beacon-chain/state/stateutil/ ./beacon-chain/core/altair/)
+    (cd "$SRC/b/prysm" && ksr_go test -tags develop -run "Ksarovar|TestIsCanonical" ./beacon-chain/blockchain/)
     ;;
   patch)
     [[ -f "$SRC/stamp" ]] || { echo "no source yet: run scripts/build-prysm.sh first" >&2; exit 1; }
@@ -99,5 +119,5 @@ case "${1:-build}" in
     done
     patch_id > "$SRC/stamp"
     ;;
-  *) sed -n '2,13p' "$0"; exit 1 ;;
+  *) sed -n '2,19p' "$0"; exit 1 ;;
 esac

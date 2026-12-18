@@ -108,7 +108,9 @@ func ValidateKsarovarGenesis(g *Genesis) error {
 	if !ok {
 		return fmt.Errorf("ksarovar: deposit contract %v missing from genesis alloc", g.Config.DepositContractAddress)
 	}
-	if !bytes.Equal(dep.Code, KsarovarDepositContractCode) {
+	// The Ethereum contract (BLS validators) or the Phase 3b one (ML-DSA-44
+	// validators, genesis_ksarovar_pq.go); both have the same storage layout.
+	if !bytes.Equal(dep.Code, KsarovarDepositContractCode) && !bytes.Equal(dep.Code, KsarovarPQDepositContractCode) {
 		return fmt.Errorf("ksarovar: deposit contract %v has unexpected code", g.Config.DepositContractAddress)
 	}
 	for k, v := range KsarovarDepositContractStorage() {

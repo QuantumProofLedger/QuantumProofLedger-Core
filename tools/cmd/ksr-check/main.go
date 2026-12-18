@@ -238,6 +238,17 @@ func run(envPath, elPath, clCfgPath, clGenPath, depPath, infoOut string) error {
 	for _, b := range cl.Balances {
 		clWei.Add(clWei, new(big.Int).Mul(new(big.Int).SetUint64(b), netcfg.WeiPerGwei))
 	}
+	// Phase 3b: the deposit contract must take the validators' key type.
+	if keyLen, err := netcfg.PubkeyLength(deps); err != nil {
+		c.check(false, "Deposit contract matches the validators' key type", "%v", err)
+	} else {
+		want, kind := core.KsarovarDepositContractCode, "BLS"
+		if keyLen == netcfg.MLDSAPubkeyLength {
+			want, kind = core.KsarovarPQDepositContractCode, "ML-DSA-44"
+		}
+		got := el.Alloc[el.Config.DepositContractAddress].Code
+		c.check(bytes.Equal(got, want), "Deposit contract matches the validators' key type", "%s validators", kind)
+	}
 	elWei := new(big.Int)
 	var depBal *big.Int
 	for addr, acc := range el.Alloc {

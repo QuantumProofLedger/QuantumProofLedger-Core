@@ -14,7 +14,7 @@ source "$(dirname "$0")/../../scripts/env.sh"
 export HOME="$KSR_TOOLCHAIN/home"
 cd "$KSR_ROOT"
 RPC="${1:-http://127.0.0.1:8545}"
-KEYS="$KSR_ROOT/secrets/devnet-private-keys.env"
+KEYS="$KSR_SECRETS/devnet-private-keys.env"
 if [[ -z "${KSR_WALLET:-}" ]]; then
   for d in "$KSR_ROOT/../QuantumProofLedger-Wallet" "$KSR_ROOT/../QuantumProofLedger-Wallet-main"; do
     [[ -f "$d/src/lib/pq.js" ]] && KSR_WALLET="$d" && break

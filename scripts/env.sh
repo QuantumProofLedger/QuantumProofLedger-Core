@@ -29,6 +29,26 @@ ksr_go() { HOME="$KSR_TOOLCHAIN/home" go "$@"; }
 mkdir -p "$KSR_TOOLCHAIN/home"
 
 export KSR_GETH_SRC="$KSR_ROOT/execution/geth"
-export KSR_NET_ENV="$KSR_ROOT/configs/network/values.env"
-export KSR_GEN="$KSR_ROOT/configs/generated"
-export KSR_NETDIR="$KSR_ROOT/network"
+# Network state. By default the repository's own: configs/network/values.env,
+# configs/generated, configs/validators, secrets/ and network/. KSR_PROFILE=DIR
+# runs another network from DIR instead, with the same layout under one folder
+# (DIR/values.env, DIR/server.env, DIR/generated, DIR/validators, DIR/secrets,
+# DIR/network), e.g. the Phase 3b devnet in devnets/phase3b on its own ports.
+if [[ -n "${KSR_PROFILE:-}" ]]; then
+  KSR_PROFILE="$(cd "$KSR_PROFILE" && pwd)"
+  [[ -f "$KSR_PROFILE/values.env" ]] || { echo "KSR_PROFILE=$KSR_PROFILE has no values.env" >&2; return 1 2>/dev/null || exit 1; }
+  export KSR_PROFILE
+  export KSR_NET_ENV="$KSR_PROFILE/values.env"
+  export KSR_SERVER_ENV="$KSR_PROFILE/server.env"
+  export KSR_GEN="$KSR_PROFILE/generated"
+  export KSR_VALIDATORS="$KSR_PROFILE/validators"
+  export KSR_SECRETS="$KSR_PROFILE/secrets"
+  export KSR_NETDIR="$KSR_PROFILE/network"
+else
+  export KSR_NET_ENV="$KSR_ROOT/configs/network/values.env"
+  export KSR_SERVER_ENV="$KSR_ROOT/configs/network/server.env"
+  export KSR_GEN="$KSR_ROOT/configs/generated"
+  export KSR_VALIDATORS="$KSR_ROOT/configs/validators"
+  export KSR_SECRETS="$KSR_ROOT/secrets"
+  export KSR_NETDIR="$KSR_ROOT/network"
+fi

@@ -72,18 +72,18 @@ EOF
 
 echo "==> Execution genesis (timestamp $GENESIS_TIME)"
 ksr-genesis -env "$KSR_NET_ENV" -allocations "$KSR_ROOT/configs/network/allocations.json" \
-  -accounts "$KSR_ROOT/configs/validators/accounts.json" \
-  -deposits "$KSR_ROOT/configs/validators/deposit_data.json" \
+  -accounts "$KSR_VALIDATORS/accounts.json" \
+  -deposits "$KSR_VALIDATORS/deposit_data.json" \
   -timestamp "$GENESIS_TIME" -out "$EL/genesis.json"
 
 # prysmctl refuses to overwrite outputs that are not mode 0600 (e.g. after a copy
 # or checkout), so remove the previous ones: they are regenerated here.
 rm -f "$CL/genesis.ssz" "$CL/genesis.json"
-echo "==> Consensus genesis state (Prysm $(HOME="$KSR_TOOLCHAIN/home" prysmctl --version 2>&1 | head -1 | awk '{print $3}'))"
-HOME="$KSR_TOOLCHAIN/home" prysmctl testnet generate-genesis \
+echo "==> Consensus genesis state (Prysm $(HOME="$KSR_TOOLCHAIN/home" ksarovar-prysmctl --version 2>&1 | head -1 | awk '{print $3}'))"
+HOME="$KSR_TOOLCHAIN/home" ksarovar-prysmctl testnet generate-genesis \
   --fork fulu \
   --chain-config-file "$CL/config.yaml" \
-  --deposit-json-file "$KSR_ROOT/configs/validators/deposit_data.json" \
+  --deposit-json-file "$KSR_VALIDATORS/deposit_data.json" \
   --num-validators "$(( NODE_COUNT * VALIDATORS_PER_NODE ))" \
   --genesis-time "$GENESIS_TIME" \
   --geth-genesis-json-in "$EL/genesis.json" \
@@ -94,5 +94,5 @@ echo 0 > "$CL/deposit_contract_block.txt"
 
 echo "==> Cross-checking execution and consensus genesis"
 ksr-check -env "$KSR_NET_ENV" -el-genesis "$EL/genesis.json" -cl-config "$CL/config.yaml" \
-  -cl-genesis "$CL/genesis.json" -deposits "$KSR_ROOT/configs/validators/deposit_data.json" \
+  -cl-genesis "$CL/genesis.json" -deposits "$KSR_VALIDATORS/deposit_data.json" \
   -info-out "$KSR_GEN/genesis-info.env"

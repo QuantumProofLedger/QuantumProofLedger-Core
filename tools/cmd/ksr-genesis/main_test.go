@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"math/big"
 	"strings"
 	"testing"
@@ -25,6 +26,7 @@ func inputs() (netcfg.Env, []netcfg.Allocation, netcfg.Accounts, []netcfg.Deposi
 	deps := make([]netcfg.Deposit, 4)
 	for i := range deps {
 		deps[i].Amount = 32_000_000_000
+		deps[i].Pubkey = strings.Repeat("ab", netcfg.MLDSAPubkeyLength) // ML-DSA-44 (Phase 3b)
 	}
 	return env, allocs, acc, deps
 }
@@ -78,5 +80,31 @@ func TestBuildGenesisRejectsMismatches(t *testing.T) {
 	acc = netcfg.Accounts{"treasury": params.BeaconRootsAddress, "dev": common.HexToAddress("0xbb")}
 	if _, _, err := Build(env, allocs, acc, deps, 1); err == nil || !strings.Contains(err.Error(), "system contract") {
 		t.Fatalf("expected system contract collision error, got %v", err)
+	}
+}
+
+// The deposit contract follows the validators' key type (Phase 3b).
+func TestBuildGenesisDepositContractFollowsKeys(t *testing.T) {
+	env, allocs, acc, deps := inputs()
+	addr := params.KsarovarChainConfig.DepositContractAddress
+	g, _, err := Build(env, allocs, acc, deps, 1_800_000_000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(g.Alloc[addr].Code, core.KsarovarPQDepositContractCode) {
+		t.Fatal("ML-DSA-44 validators did not get the ML-DSA-44 deposit contract")
+	}
+	for i := range deps {
+		deps[i].Pubkey = strings.Repeat("ab", netcfg.BLSPubkeyLength)
+	}
+	if g, _, err = Build(env, allocs, acc, deps, 1_800_000_000); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(g.Alloc[addr].Code, core.KsarovarDepositContractCode) {
+		t.Fatal("BLS validators did not get Ethereum's deposit contract")
+	}
+	deps[1].Pubkey = strings.Repeat("ab", netcfg.MLDSAPubkeyLength)
+	if _, _, err = Build(env, allocs, acc, deps, 1_800_000_000); err == nil || !strings.Contains(err.Error(), "cannot share a network") {
+		t.Fatalf("mixed key types: got %v", err)
 	}
 }

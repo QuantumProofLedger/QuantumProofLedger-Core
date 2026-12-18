@@ -257,7 +257,7 @@ Code: [`tools/internal/pqkeystore`](../tools/internal/pqkeystore/pqkeystore.go).
 
 | Part | Algorithm | Risk | Plan |
 |---|---|---|---|
-| Validator signatures (attestations, blocks) | BLS12-381 | A quantum attacker could forge validator votes. Needs a fork of the consensus client, not the execution client. | Phase 3: follow Ethereum's Lean consensus (hash-based leanSig + aggregation), or fork Prysm. Large project. |
+| Validator signatures (blocks, attestations, RANDAO, sync committee, deposits, exits) | **ML-DSA-44** since Phase 3b (BLS12-381 on a Phase 2 network) | A quantum attacker cannot forge validator votes on a 3b network. Signatures do not aggregate, so the design is sized for thousands of validators, not hundreds of thousands. | **done (Phase 3b, §14)**, a new network; aggregation for large sets is Phase 3c (prototype) |
 | Execution P2P key exchange (devp2p RLPx) | secp256k1 ECDH **+ ML-KEM-768** | Recorded traffic stays secret unless both are broken. | **done (Phase 2a, §12)** |
 | Consensus P2P key exchange (libp2p) | QUIC / TLS 1.3 **X25519 + ML-KEM-768** | Recorded traffic stays secret unless both are broken. The beacon node has no TCP transport and refuses a classical key exchange (Phase 2b). | **done (Phase 2a, §12; enforced since 2b, §13)** |
 | P2P node identities | **ML-DSA-44** on both layers, next to the secp256k1 enode key on the execution layer | A configured peer cannot be impersonated. | **done (Phase 2b, §13)** |
@@ -293,7 +293,7 @@ None of the Ethereum drafts was scheduled for a fork at the time of writing.
 | 1 | ML-DSA-44 transactions and addresses, ECDSA rejected, ML-DSA-44/65/87 precompiles, keystores, CLI and browser wallets (Ksarovar Wallet 1.0), browser-only explorer, contract-based faucet, developer docs, whitepaper | **done** (2026-12-05) |
 | 1b | Hardening and public testnet: external audit of the fork, wallet and contracts, then a bug bounty; re-benchmark gas on production hardware; multi-server, long-running and failure testing; public testnet with RPC, explorer and faucet; version bump (go-ethereum, Prysm, `ksr0.2.0`); final token economics | next |
 | 2 | Post-quantum networking. **2a** hybrid key exchange: secp256k1 + ML-KEM-768 RLPx handshake (EL devp2p), libp2p over QUIC with TLS 1.3 X25519 + ML-KEM-768 (CL), §12. **2b** ML-DSA-44 node identities: proven in the RLPx handshake and pinned in the peer list (EL), ML-DSA-44 peer IDs and no classical connections (CL, patched Prysm), §13 | **done** (2a 2026-12-12, 2b 2026-12-16); not audited |
-| 3 | Post-quantum validator signatures (Lean consensus or a Prysm fork) | research, large |
+| 3 | Post-quantum validator signatures, §14. **3a** ML-DSA-44 validator keys and signature formats, code in the tools and the consensus client (Prysm patch), shared test vector, bandwidth model `ksr-attsim`. **3b** every validator signature is ML-DSA-44 (entries with validator IDs, ML-DSA deposit contract, validator keys and keystores, devnet `devnets/phase3b`). **3c** aggregation for large validator sets (hash-based signatures and proofs, hash-onion RANDAO) | **3a, 3b done** (2026-12-18, re-genesis, not audited); **3c prototype** (research code and cost model) |
 | 4 | Data availability without KZG, then re-enable blobs | research |
 
 The same phases appear in the developer docs (`docs/roadmap.md`), the website
@@ -475,7 +475,7 @@ client is the stock release: it has no P2P connections.
   addresses, but could not pass as a pinned peer.
 * **The peer table is the root of trust.** Copy `p2p.json` between servers over a
   channel you trust, and compare the `pqid` values.
-* Validator (BLS) signatures are still classical: Phase 3.
+* Validator (BLS) signatures were still classical in Phase 2b; Phase 3b replaces them (§14).
 * **Not audited.** The handshake extension and the libp2p identity are Ksarovar's
   own designs. No other client speaks them.
 
@@ -524,3 +524,253 @@ stall the chain (guide 05, rule 3).
 6. Run `tests/e2e/pq-p2p.sh`.
 
 A new network needs none of this: it starts in `strict`.
+
+## 14. Post-quantum validator signatures (Phase 3)
+
+Validators sign blocks, attestations, RANDAO reveals, sync committee messages,
+aggregator selection proofs, deposits and exits. On Ethereum they use
+**BLS12-381**, which Shor's algorithm breaks: a quantum attacker who knows a
+validator's public key (all are in the beacon state) could sign in its name.
+With enough stake behind the stolen keys it could finalize conflicting blocks or
+stall finality, and get honest validators slashed. Account funds stay protected
+by ML-DSA-44 (§3), but the chain's ordering of them would not be. Phase 3
+replaces BLS.
+
+| Step | Content | Status |
+|---|---|---|
+| **3a** | Signature scheme, key derivation and formats; reference code in the tools and in the consensus client (behind Prysm's BLS interfaces); shared test vector; bandwidth and CPU model (`ksr-attsim`) | **done** (2026-12-18) |
+| **3b** | Every validator signature is ML-DSA-44: SSZ sizes, aggregates as entry lists, RANDAO, deposit contract and the execution layer's deposit parser, validator keys and keystores, genesis tools, devnet `devnets/phase3b` | **done** (2026-12-18); a new network (re-genesis); not audited |
+| **3c** | Large validator sets: hash-based signatures aggregated by a succinct proof, and unpredictable RANDAO without BLS | **prototype**: research code and a cost model (§14.8); nothing in the node |
+
+### 14.1 Choice of scheme
+
+| Option | Signature / public key | Verdict |
+|---|---|---|
+| **ML-DSA-44** (FIPS 204) | 2,420 / 1,312 bytes | **Chosen for 3a/3b.** Stateless, final standard, in Go's standard library, already used by Ksarovar for accounts and node identities. Verifies in ~70 µs (measured: 69–72 µs on an Apple M2, one core). **Does not aggregate.** |
+| XMSS-style hash-based (leanSig) | ~2–3 KB / small (§2) | Ethereum's direction (Lean consensus), aggregated with SNARKs. **Stateful:** a validator restored from a backup that signs with a used one-time key loses its security, and the SNARK aggregation is not production-ready. Prototyped in 3c (§14.8). |
+| SLH-DSA (FIPS 205) | 7,856 / 32 bytes (smallest) | Stateless and conservative, but three times larger and slow to sign. |
+| Keep BLS | 96 / 48 bytes | Not post-quantum. |
+
+Without aggregation, every validator's signature travels and is checked on its
+own. §14.4 measures what that costs; for Ksarovar's validator counts (64 on the
+devnet) it is affordable, for hundreds of thousands it is not.
+
+### 14.2 Keys, signatures and aggregates
+
+```
+key            = ML-DSA-44.KeyGen(seed)                  seed: 32 bytes
+bip39Seed      = BIP-39 seed of the validator mnemonic   (PBKDF2-SHA512, empty passphrase)
+seed[i]        = HMAC-SHA256(key = bip39Seed, msg = "ksarovar/ml-dsa-44/validator/" || decimal(i))
+validator ID   = keccak256("ksarovar/validator/v1" || public key)          32 bytes
+signature      = ML-DSA-44.Sign(sk, signing_root, context = "ksarovar/cl/v1")   2,420 bytes
+entry          = validator ID || signature                                 2,452 bytes
+aggregate      = zero or more entries, sorted by validator ID, one per signer
+```
+
+* **Signing root.** Unchanged from Ethereum: `hash_tree_root(SigningData(object_root,
+  domain))`. The domain already separates blocks, attestations, RANDAO and the
+  other message types. The FIPS 204 context `ksarovar/cl/v1` separates consensus
+  signatures from transactions (`ksarovar/tx/v1`), dapp messages (empty context)
+  and node identities (`ksarovar/rlpx/identity/v1`). No signature is valid in two
+  places; the tests check it.
+* **Derivation.** Same construction as the browser wallet's accounts
+  (`ksarovar/ml-dsa-44/account/` || i) with its own label, so a mnemonic never
+  gives the same key as an account and a validator. Signing is hedged: two
+  signatures of one root differ, both verify.
+* **Every signature field holds entries.** A single signature (block, RANDAO,
+  selection proof, deposit, exit) is one entry. An aggregate (attestation, sync
+  aggregate, sync contribution) is a list of entries. The ID in each entry says
+  which key it belongs to, so verification matches entries to keys by ID and
+  does not depend on order. An aggregate is valid when it has exactly one entry
+  per distinct signer and every entry verifies. An empty list stands for "no
+  signers", where BLS uses the point at infinity (`0xc0…`).
+* **Sorted and deduplicated.** Entries are sorted by ID and a signer appears
+  once, even when it holds several seats (sync committee) or is counted twice.
+  The encoding of a set of signatures is therefore unique, and two aggregates
+  of the same signers are byte-identical.
+* **Public key aggregates** (Prysm's `AggregatePublicKeys`) are lists of keys.
+  Two lists are equal when they hold the same keys, in any order, as with a
+  BLS aggregate point.
+* **Code.** Reference: [`tools/internal/pqvalidator`](../tools/internal/pqvalidator/pqvalidator.go).
+  Consensus client: `crypto/pqvalidator` in [`patches/prysm/prysm.patch`](../patches/prysm/README.md);
+  since 3b Prysm's `crypto/bls` delegates every call to it. Both check
+  `testdata/vector.json`: the Prysm code verifies a signature made by the tools
+  code, for the same derived key. The seeds in the tests were computed a third
+  time with Python's `hashlib`.
+
+### 14.3 What changed in the consensus layer (3b)
+
+| Area | Change |
+|---|---|
+| Sizes | `BLSPubkeyLength` 48 → **1,312**, `BLSSignatureLength` 96 → **2,452** (one entry); every single-signature SSZ field follows. Aggregate signature fields and the sync committee's aggregate public key become SSZ lists (`ssz-max`) sized for the most entries the field can hold: e.g. an Electra attestation up to 131,072 entries, a sync aggregate up to 512. The `.proto` files, the generated `.pb.go` and SSZ code, and the hand-written `DepositMessage` type were changed together. |
+| KZG | Prysm used `BLSPubkeyLength` for KZG commitments and proofs (both 48 bytes) in 32 places (engine API blobs bundle, builder API, REST conversions, the commitments' hash tree root). These now use `KzgCommitmentSize`; without it a block carrying blobs would have been rejected. |
+| RANDAO | The reveal is a signature of the epoch, as before. The mix takes `sha256("ksarovar/randao/v1" || validator ID || epoch)` instead of the hash of the signature (see below). |
+| Aggregator selection | `sha256("ksarovar/aggregator/v1" ‖ ID ‖ slot ‖ 0)` for attestations and `sha256("ksarovar/sync-aggregator/v1" ‖ ID ‖ slot ‖ subcommittee)` for the sync committee (first 8 bytes, little-endian, modulo as in Ethereum), instead of the hash of the selection proof (see below). The selection proof must still be a valid signature. |
+| Duties | Unchanged from Ethereum: aggregators, the `beacon_aggregate_and_proof` topic, 512 sync committee seats. Aggregates hold one entry per distinct signer, so a sync aggregate is at most as large as the number of distinct members (64 entries, 153 KiB, on the 64-validator devnet). |
+| Deposits | New deposit contract (`contracts/src/KsarovarDepositContract.sol`, Solidity 0.8.30) with the same storage layout and Merkle tree as Ethereum's: `pubkey` 1,312 bytes, `signature` 2,452 bytes, a `DepositEvent` of 4,192 bytes. Code hash `0xbd025f60e19bc790971e752f7d488846abb36bcbb695cb5a29f86daa7ea3aba4`. A deposit costs about 385,000–428,000 gas. The execution layer reads both log sizes (`core/types/deposit.go`): 4,192 bytes give a 3,812-byte EIP-6110 deposit request. `ksr-genesis` picks the contract from the validators' key size, and `ksr-check` checks it. |
+| Validator keys | `bin/ksarovar-valkeys` (new, in the Prysm patch): `mnemonic` makes a 24-word validator mnemonic; `generate` derives keys i..j, writes a Prysm wallet, EIP-2335 keystores (`keys/<validator ID>/voting-keystore.json`, the folder named by the 32-byte ID because a 1,312-byte key is too long for a file name) and deposit data in the `staking-deposit-cli` schema, plus `ksarovar_validator_id`. It checks its own deposits before writing them. |
+| Scripts | `gen-keys.sh`, `gen-genesis.sh`, `validator-keys.sh`, `import-validators.sh`, `deposit.sh` and `net.sh` use the new binaries. `deposit.sh` reads the contract's code hash and sends 1,312-byte keys to the ML-DSA contract, 48-byte keys to Ethereum's. |
+| Fork | A new network (re-genesis). Ksarovar has no mainnet, so there is no in-place migration from BLS keys; a live network would need a key-rotation message signed with the old BLS key, like Ethereum's BLS-to-execution change. A BLS network keeps running with the Phase 2 binaries; the execution client accepts both deposit contracts. |
+
+Fork choice and finality rules (Gasper: LMD-GHOST + Casper FFG) do not change.
+
+**Why the duties were not changed.** The 3a plan (`-pq-aggregators=false
+-sync-size 32` in §14.4) dropped aggregators and shrank the sync committee to
+32 seats, which halves the bytes per block at 64 validators and is needed beyond
+~10,000. 3b keeps Ethereum's duties instead: removing aggregation changes the
+validator client, the p2p topics and the fork-choice inputs, and the sync
+committee size is part of the SSZ types (`Bitvector[512]`) and of the light
+client protocol. Deduplicating by validator ID removes most of the sync
+committee's cost at Ksarovar's sizes. The smaller duties remain the next step if
+the validator count grows (§14.4).
+
+**RANDAO.** Ethereum mixes `hash(BLS signature of the epoch)` into the RANDAO.
+BLS signatures are unique, so a proposer has exactly one value. ML-DSA
+signatures are randomised: a proposer could sign the epoch many times and
+publish the reveal whose hash suits it. 3b therefore mixes in a value fixed by
+the proposer's identity and the epoch. The reveal must still be a valid
+signature of the epoch by the proposer, and its first 32 bytes are the
+proposer's ID. The contribution cannot be ground, but everyone can compute it in
+advance, so the RANDAO is as unpredictable as the proposer schedule and no
+more. Ethereum's RANDAO is already biasable by one bit per proposer (withholding
+a block); a predictable contribution makes the next mix known an epoch earlier.
+For a small validator set run by known operators this is acceptable; the 3c
+hash onion (§14.8) gives back unpredictability.
+
+**Aggregator selection.** For the same reason, Ethereum picks aggregators with
+`hash(selection proof) mod m`, the proof being a BLS signature of the slot.
+With a randomised ML-DSA proof a validator could re-sign until it is selected,
+in every committee and every slot, and flood the aggregate topics. 3b hashes the
+validator ID from the proof with the slot (and, for the sync committee, the
+subcommittee index). The selection cannot be ground, and on average the same
+number of validators aggregate as on Ethereum, but it is known in advance: an
+attacker could target a slot's aggregators with a denial of service. With
+`--subscribe-all-subnets` (as `net.sh` runs the nodes) proposers see the single
+attestations anyway, so a missing aggregate costs bandwidth, not votes.
+
+**Keystores.** Validator keystores use EIP-2335 (PBKDF2 or scrypt, AES-128-CTR)
+because Prysm's wallet reads that format. Each keystore's password is a random
+256-bit value kept in `secrets/`, so the KDF does not matter; AES-128 offers
+64-bit security against Grover's algorithm, against 128 bits for the account
+keystore (§7). An attacker with the keystore file would sooner use the
+password file next to it. The remote signer (Web3Signer) is not supported.
+
+### 14.4 What it costs (`ksr-attsim`)
+
+`bin/ksr-attsim` models one slot with the mainnet preset and the Electra/Fulu
+message formats, full participation, and the ML-DSA verification time measured
+on the machine. Measured on 2026-12-18 on an Apple M2 (8 cores, 70.9 µs per
+verification). "Gossip" is the bytes published per slot on the attestation,
+aggregate and sync committee topics; "block" is the signature bytes in one block.
+
+Phase 3b (Ethereum's duties; 512 sync committee seats, one entry per distinct
+member; 2,452-byte entries):
+
+| Validators | BLS gossip / block | ML-DSA-44 gossip / block | ML-DSA verification per slot (8 cores) |
+|---|---|---|---|
+| 64 | 73 KiB / 589 B | 181 KiB / 163 KiB | 0.6 ms |
+| 1,000 | 87 KiB / 593 B | 2.3 MiB / 1.0 MiB | 4.1 ms |
+| 10,000 | 160 KiB / 628 B | 13.9 MiB / 1.9 MiB | 7.8 ms |
+| 100,000 | 977 KiB / 979 B | 128 MiB / 8.5 MiB | 39 ms |
+| 1,000,000 | 7.7 MiB / 4.4 KiB | 1.23 GiB / 74 MiB | 300 ms |
+
+The 3a alternative (`-pq-aggregators=false -sync-size 32`):
+
+| Validators | ML-DSA-44 gossip / block | Verification per slot | Validator keys in the state |
+|---|---|---|---|
+| 64 | 66 KiB / 70 KiB | 0.3 ms | 82 KiB |
+| 1,000 | 159 KiB / 158 KiB | 0.6 ms | 1.25 MiB |
+| 10,000 | 872 KiB / 831 KiB | 3.1 ms | 12.5 MiB |
+| 100,000 | 7.8 MiB / 7.4 MiB | 28 ms | 125 MiB |
+| 1,000,000 | 77 MiB / 73 MiB | 277 ms | 1.22 GiB |
+
+What follows from it:
+
+1. **At Ksarovar's size both work.** 64 validators cost 163 KiB of signatures
+   per block (measured on the devnet: one 2,452-byte block signature, one RANDAO
+   entry, single-entry attestations, a 64-entry sync aggregate).
+2. **The aggregation duty only costs.** An ML-DSA aggregate repeats every
+   signature it holds, so aggregators multiply the gossip by up to 16 per
+   committee. Dropping the duty is the first change if the validator set grows
+   past a few thousand.
+3. **CPU is not the limit; block size is.** Even at a million validators the
+   checks take ~0.3 s of a 12 s slot on 8 cores. A block, however, should stay
+   well under a few MiB to propagate in time: without aggregation the design is
+   sound up to roughly **10,000 validators**. Beyond that needs real aggregation
+   (3c).
+
+Reproduce: `bin/ksr-attsim`, `bin/ksr-attsim -pq-aggregators=false -sync-size 32`,
+`-hbs-proof` for the 3c model, `-json` for machine-readable output, `-help` for
+the options. It is a model: it does not simulate gossipsub's duplication
+(`-amplification`), late or missing attestations, or block compression.
+
+### 14.5 Running a Phase 3b network
+
+```bash
+KSR_PROFILE=devnets/phase3b scripts/gen-keys.sh      # ML-DSA validator keys (once)
+KSR_PROFILE=devnets/phase3b scripts/gen-genesis.sh   # genesis with the ML-DSA deposit contract
+KSR_PROFILE=devnets/phase3b scripts/net.sh init
+KSR_PROFILE=devnets/phase3b scripts/net.sh start
+KSR_PROFILE=devnets/phase3b tests/e2e/pq-validators.sh
+```
+
+* **`KSR_PROFILE=DIR`** keeps a whole network in one folder: `DIR/values.env`,
+  `DIR/server.env`, `DIR/generated`, `DIR/validators`, `DIR/secrets` and
+  `DIR/network`. Without it the scripts use `configs/` and `secrets/` as
+  before. `devnets/phase3b` runs 4 nodes and 64 validators on ports that do not
+  collide with the default network (EL RPC 18545, beacon REST 23500, …; see its
+  `values.env` and README).
+* **New validators** after genesis: `scripts/validator-keys.sh`, then
+  `scripts/import-validators.sh` and `scripts/deposit.sh`, as with BLS; the IDs
+  printed by `validator-keys.sh` name the keystore folders.
+* **Restart.** `net.sh` starts the beacon node with `--sync-from=head`: a
+  restarted node resumes from the head in its own database, not from the last
+  justified checkpoint. In a small network the only copy of the recent blocks
+  may be in that database.
+* **Long data directories.** macOS limits a Unix socket path to 103 bytes; when
+  the execution client's IPC path would be longer, `net.sh` runs it from its
+  data directory with a relative `--ipcpath`.
+
+### 14.6 Tests
+
+| Test | Checks | Result (2026-12-18) |
+|---|---|---|
+| `tests/e2e/pq-validators.sh` | 1,312-byte keys in the state; every block signature and RANDAO reveal is one entry with the proposer's ID (checked against `keccak256` through the execution client's `web3_sha3`); attestations hold one entry per attester and sync aggregates one per distinct participant, sorted by ID; the RANDAO mix follows the formula above on consecutive blocks; the beacon node refuses a header whose signature does not verify and a signature that is not whole entries; finality | see [TEST-REPORT.md](TEST-REPORT.md) §18 |
+| `tests/e2e/pq-p2p.sh`, `tests/e2e/new-validators.sh` | Phase 2 node identities still hold on the 3b network; a validator deposited after genesis becomes active and attests | see TEST-REPORT §18 |
+| Prysm unit tests (`scripts/build-prysm.sh test`) | `crypto/pqvalidator`, p2p, initial sync, committee helpers, block and epoch processing, state transition, Fulu, execution requests, interop genesis, RANDAO, aggregator selection, aggregate signature decoding, sync committee roots, `IsCanonical` with orphans in the finalized index, attestation subnets without discovery | 23 packages pass; upstream tests that carry BLS test vectors or 48/96-byte fixtures are left out (listed in `patches/prysm/README.md`) |
+| Execution layer (`core`, `core/types`) | The ML-DSA deposit contract, run in the EVM, emits a log that parses into the expected deposit request; the genesis check accepts both contracts | pass |
+| Contracts (`forge test`) | Deposit roots equal to Go's for the shared vectors; altered signature, BLS-sized key or signature, and a wrong amount are refused | 4/4 pass |
+| Deposit root | Python, Go (execution layer) and Solidity agree for the same deposit | equal |
+
+### 14.7 What Phase 3b does not change
+
+* **Not audited**, like Phase 2. The derivation, the entry format, the RANDAO
+  rule and the deposit contract are Ksarovar's own; no other client implements
+  them.
+* **Not for large validator sets.** Without aggregation the signatures grow
+  with the validators (§14.4); the design is sized for thousands, not
+  hundreds of thousands.
+* **Not compatible with Ethereum's future scheme.** If Lean consensus becomes a
+  standard, 3c follows it.
+* **Builder API and MEV relays** still expect BLS (48-byte builder keys); they
+  are not used on Ksarovar.
+
+### 14.8 Phase 3c prototypes
+
+Research code in the tools, not used by any node; it measures what a real
+aggregation design would cost.
+
+| Prototype | What it is | Measured (Apple M2, one core) |
+|---|---|---|
+| [`tools/internal/hbsig`](../tools/internal/hbsig/hbsig.go) | XMSS-style hash-based signature: a Merkle tree of 2^H WOTS+ one-time keys (w = 16, n = 32, 67 chains), tweakable SHA-256. **Synchronized**: leaf *i* signs only in slot *i*, so a restored backup cannot reuse a one-time key unless it signs twice in one slot, which is slashable anyway. | H = 10: key generation 101 ms, sign 53 µs, verify 45–47 µs. Signature 2,500 bytes (H = 10), 2,820 bytes (H = 20, one key per ~145 days of 12-s slots); public key 64 bytes. |
+| [`tools/internal/hashonion`](../tools/internal/hashonion/hashonion.go) | RANDAO reveals that are unpredictable and cannot be ground: the validator registers `v[0]` of a hash chain `v[k-1] = H(k, v[k])` and reveals `v[1]`, `v[2]`, … one per proposal; verifiers hash back to the last revealed value. Missed proposals may be skipped (bounded per block). | A reveal costs ~17 µs with a 2^16-step onion and a checkpoint every 256 steps. |
+| `ksr-attsim -hbs-proof` | Model of hash-based signatures aggregated by a succinct proof per aggregate. The signature numbers are measured; the proof size (256 KiB) and verification time (10 ms) are **assumptions** (`-proof-bytes`, `-proof-verify-ms`). | Block signature bytes stay ~518 KiB from 64 to 1,000,000 validators (one proof per committee aggregate), against 74 MiB for ML-DSA at a million. Gossip is dominated by single signatures before aggregation. |
+
+What they show: a hash-based signature is about as large as an ML-DSA one and
+as fast to verify, and synchronized signing removes the worst failure of a
+stateful scheme. What makes large sets possible is the proof that aggregates
+thousands of them into a block-sized object, and that does not exist yet in a
+production-ready form: SHA-256 is expensive to prove, which is why Ethereum's
+leanSig uses Poseidon2. 3c therefore waits for Lean consensus to settle the
+hash function and the proof system; the prototypes give the numbers to compare
+against.

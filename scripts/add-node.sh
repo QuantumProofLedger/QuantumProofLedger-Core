@@ -22,7 +22,7 @@
 set -euo pipefail
 source "$(dirname "$0")/env.sh"
 source "$KSR_NET_ENV"
-SERVER_ENV="$KSR_ROOT/configs/network/server.env"
+SERVER_ENV="$KSR_SERVER_ENV"
 [[ -f "$SERVER_ENV" ]] && source "$SERVER_ENV"
 
 N="${1:-}"; [[ "$N" =~ ^[1-9][0-9]*$ ]] || { sed -n '2,21p' "$0"; exit 1; }
@@ -30,7 +30,7 @@ shift; HOST="${P2P_HOST:-$BIND_ADDRESS}"; INIT=1
 while [[ $# -gt 0 ]]; do
   case "$1" in --host) HOST="$2"; shift 2 ;; --no-init) INIT=0; shift ;; *) echo "unknown option $1" >&2; exit 1 ;; esac
 done
-GEN="$KSR_GEN"; SECRETS="$KSR_ROOT/secrets"; NAME="node$N"
+GEN="$KSR_GEN"; SECRETS="$KSR_SECRETS"; NAME="node$N"
 [[ -f "$GEN/el/genesis.json" && -f "$GEN/cl/genesis.ssz" ]] \
   || { echo "configs/generated/ must hold the network's genesis files (copy them from an existing node)" >&2; exit 1; }
 [[ $INIT -eq 1 && -d "$KSR_NETDIR/$NAME" ]] && { echo "$KSR_NETDIR/$NAME already exists" >&2; exit 1; }
@@ -40,7 +40,7 @@ mkdir -p "$SECRETS/p2p" && chmod 700 "$SECRETS" "$SECRETS/p2p"
 ksr-p2pkeys -env "$KSR_NET_ENV" -secrets "$SECRETS" -out "$GEN/p2p.json" -node "$NAME" -host "$HOST"
 
 echo "==> 2. Operator account"
-ACC="$KSR_ROOT/configs/validators/accounts.json"
+ACC="$KSR_VALIDATORS/accounts.json"
 if python3 -c 'import json,sys; sys.exit(0 if sys.argv[2] in json.load(open(sys.argv[1])) else 1)' "$ACC" "$NAME"; then
   echo "    $NAME already in accounts.json: $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$ACC" "$NAME")"
 else

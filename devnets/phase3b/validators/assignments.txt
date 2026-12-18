@@ -1,0 +1,5 @@
+node1 validators 0..15 withdrawal=0x5643301E537edE46010Cf3487F86FB90236CDC86
+node2 validators 16..31 withdrawal=0xdED20d9a8323D8E01f8f07BDd58Cf2E904a9ae31
+node3 validators 32..47 withdrawal=0x3DcB5FA7FaD09bfA83cb74F610c53F210C2Cf6F6
+node4 validators 48..63 withdrawal=0xf5C09C019220010AbB5BeD27E93B26CeF7f2933f
+batch1: 2 key(s) imported into node1 on 2026-12-18T05:06:22Z

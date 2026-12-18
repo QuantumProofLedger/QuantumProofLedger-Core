@@ -40,8 +40,8 @@ scripts/install-deps.sh
 This downloads exactly these versions and checks every file's SHA-256 before using it:
 
 * Go 1.27.4 → `.toolchain/go`
-* Prysm v7.3.2 (`beacon-chain`, `validator`, `prysmctl`) → `bin/`
-* eth2-val-tools v0.2.3 (validator key tool) → `bin/`
+* Prysm v7.3.2 (`beacon-chain`, `validator`, `prysmctl`) → `bin/` (stock BLS binaries, for networks created before Phase 3b)
+* eth2-val-tools v0.2.3 (BLS validator key tool, not used since Phase 3b) → `bin/`
 * Foundry v1.10.1 (`forge`, `cast`) → `bin/`
 
 If a checksum does not match, the script deletes the file and stops.
@@ -53,9 +53,11 @@ scripts/build.sh
 ```
 
 This builds `bin/ksarovar` (the execution client) and the helper tools
-`ksr-keygen`, `ksr-genesis`, `ksr-check` and `ksr-p2pkeys`, then `bin/ksarovar-beacon`,
-the Prysm beacon node with post-quantum peer identities. The first build downloads
-Prysm's source and takes several minutes. It prints the version:
+`ksr-keygen`, `ksr-genesis`, `ksr-check` and `ksr-p2pkeys`, then Prysm with the Ksarovar patches: `bin/ksarovar-beacon`
+(post-quantum peer identities and ML-DSA-44 validator signatures),
+`bin/ksarovar-validator`, `bin/ksarovar-prysmctl` and `bin/ksarovar-valkeys` (the
+ML-DSA-44 validator key tool). The first build downloads Prysm's source and takes
+several minutes. It prints the version:
 
 ```
 Ksarovar
@@ -100,8 +102,8 @@ scripts/net.sh init
 scripts/net.sh start
 ```
 
-* `gen-genesis.sh` writes the genesis files into `configs/generated/` and runs 23
-  checks. It must end with `23 passed, 0 failed`.
+* `gen-genesis.sh` writes the genesis files into `configs/generated/` and runs 24
+  checks. It must end with `24 passed, 0 failed`.
 * `net.sh init` prepares `network/node1` to `node4` (it **erases** any old chain data there).
 * `net.sh start` starts, per node, the execution client, then the beacon node, then the validator client.
 

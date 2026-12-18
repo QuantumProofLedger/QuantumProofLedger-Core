@@ -27,7 +27,7 @@ source "$(dirname "$0")/env.sh"
 source "$KSR_NET_ENV"
 # Optional per-machine overrides (production): BIND_ADDRESS, P2P_HOST,
 # NETRESTRICT, RPC_ADDRESS, PORT_OFFSET, DEV_RPC_NODE, P2P_IDENTITY, CL_PEER_TRANSPORT, ...
-SERVER_ENV="$KSR_ROOT/configs/network/server.env"
+SERVER_ENV="$KSR_SERVER_ENV"
 [[ -f "$SERVER_ENV" ]] && source "$SERVER_ENV"
 
 P2P_HOST="${P2P_HOST:-$BIND_ADDRESS}"              # address other nodes use to reach this one
@@ -45,7 +45,7 @@ EXTRA_VC_FLAGS="${EXTRA_VC_FLAGS:-}"
 P2P_IDENTITY="${P2P_IDENTITY:-strict}"
 case "$P2P_IDENTITY" in strict|transition|prepare) ;; *) echo "P2P_IDENTITY must be strict, transition or prepare, not '$P2P_IDENTITY'" >&2; exit 1 ;; esac
 
-GEN="$KSR_GEN"; SECRETS="$KSR_ROOT/secrets"; NET="$KSR_NETDIR"
+GEN="$KSR_GEN"; SECRETS="$KSR_SECRETS"; NET="$KSR_NETDIR"
 P2P_JSON="$GEN/p2p.json"
 export HOME="$KSR_TOOLCHAIN/home"   # Prysm/geth defaults never touch the real home dir
 
@@ -81,7 +81,7 @@ wallet()  { echo "$SECRETS/validators/node$1/assigned/prysm"; }
 has_validators() { [[ -d "$(wallet "$1")" && -f "$SECRETS/validators/node$1/wallet-password.txt" ]]; }
 # Fee recipient: the node's operator address from accounts.json, or FEE_RECIPIENT.
 addr() {
-  json "$KSR_ROOT/configs/validators/accounts.json" "node$1" 2>/dev/null \
+  json "$KSR_VALIDATORS/accounts.json" "node$1" 2>/dev/null \
     || { [[ -n "${FEE_RECIPIENT:-}" ]] && echo "$FEE_RECIPIENT"; } \
     || { echo "no address for node$1 in configs/validators/accounts.json and FEE_RECIPIENT not set" >&2; exit 1; }
 }
@@ -191,6 +191,11 @@ el_cmd() {
           --ws.api eth,net,web3,txpool --ws.origins "*")
   fi
   [[ "$P2P_IDENTITY" == strict ]] || CMD+=(--rlpx.allowclassicalid)
+  # A Unix socket path may have at most 103 bytes (macOS). In a deep folder the
+  # IPC socket is opened relative to el/ instead (the EL is started there), at
+  # the same place: el/ksarovar.ipc.
+  local ipc="$d/el/ksarovar.ipc"
+  (( ${#ipc} > 100 )) && CMD+=(--ipcpath ../el/ksarovar.ipc)   # geth would turn "./x" into "x" inside --datadir
   # shellcheck disable=SC2206
   [[ -n "$EXTRA_EL_FLAGS" ]] && CMD+=($EXTRA_EL_FLAGS)
   return 0
@@ -215,12 +220,18 @@ cl_cmd() {
     --jwt-secret "$SECRETS/jwt/node$n.hex"
     --no-discovery)
   for m in $(others "$n"); do for a in $(cl_peers "$m"); do CMD+=(--peer "$a"); done; done
-  # A restarted beacon node goes back to its last justified checkpoint. With 0 it
-  # would call itself synced there, and its validators would build on old blocks
-  # until the next periodic resync, which can split the node off the network. With
-  # 1 it first fetches the missing blocks, or goes on after 30 seconds if no peer
-  # has newer ones (patches/prysm). 0 only for a network of one node.
+  # By default a restarted beacon node goes back to its last justified checkpoint
+  # and fetches the newer blocks again from its peers. --sync-from=head makes it
+  # start from the head saved in its own database instead: in a small network the
+  # only full copy of the recent chain may be in that database (every node
+  # restarted, or the others are behind), and then no peer could serve it.
+  # --min-sync-peers: with 0 a node would call itself synced at once, and its
+  # validators would build on old blocks until the next periodic resync, which
+  # can split the node off the network. With 1 it first fetches the missing
+  # blocks, or goes on after 30 seconds if no peer has newer ones
+  # (patches/prysm). 0 only for a network of one node.
   [[ -n "$(others "$n")" ]] && sync=1 || sync=0
+  CMD+=(--sync-from=head)
   # The secp256k1 key is the identity in "prepare" only.
   [[ "$P2P_IDENTITY" == prepare ]] || CMD+=(--p2p-pq-priv-key "$SECRETS/p2p/node$n/cl-p2p-key-pq")
   [[ "$P2P_IDENTITY" == transition ]] && CMD+=(--p2p-pq-allow-classical)
@@ -244,7 +255,10 @@ cl_cmd() {
 vc_cmd() {
   local n=$1 d="$NET/node$1" fee
   fee="$(addr "$n")"
-  CMD=(validator
+  # Post-quantum Phase 3b: the validator client signs with ML-DSA-44; the stock
+  # Prysm validator (BLS) cannot take part in a Phase 3b network.
+  command -v ksarovar-validator >/dev/null || { echo "Missing bin/ksarovar-validator (run scripts/build-prysm.sh)" >&2; exit 1; }
+  CMD=(ksarovar-validator
     --accept-terms-of-use
     --datadir "$d/vc"
     --chain-config-file "$GEN/cl/config.yaml"
@@ -260,7 +274,8 @@ vc_cmd() {
   return 0
 }
 
-start_el() { el_cmd "$1"; nohup "${CMD[@]}" >> "$NET/node$1/logs/el.log" 2>&1 & echo $! > "$(pidfile "$1" el)"; }
+# The EL runs in its data dir (see the IPC note in el_cmd).
+start_el() { el_cmd "$1"; (cd "$NET/node$1/el" && exec nohup "${CMD[@]}" >> "$NET/node$1/logs/el.log" 2>&1) & echo $! > "$(pidfile "$1" el)"; }
 start_cl() { cl_cmd "$1"; nohup "${CMD[@]}" > "$NET/node$1/logs/cl.stdout" 2>&1 & echo $! > "$(pidfile "$1" cl)"; }
 start_vc() {
   if ! has_validators "$1"; then echo "node$1: no validator wallet in secrets/validators/node$1, running without a validator client"; return 0; fi
@@ -272,7 +287,7 @@ cmd_run() {
   local what=$1 n=$2
   [[ -d "$NET/node$n/el" ]] || { echo "node$n not initialised (scripts/net.sh init $n)" >&2; exit 1; }
   case "$what" in
-    el) el_cmd "$n" ;;
+    el) el_cmd "$n"; cd "$NET/node$n/el" ;;
     cl) cl_cmd "$n" ;;
     vc) has_validators "$n" || { echo "node$n has no validator wallet" >&2; exit 1; }; vc_cmd "$n" ;;
     *) echo "run el|cl|vc N" >&2; exit 1 ;;

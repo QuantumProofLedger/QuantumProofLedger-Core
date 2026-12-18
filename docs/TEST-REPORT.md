@@ -2,11 +2,13 @@
 
 > **Two generations of the network are covered here.** §1–§10 (2026-12-04)
 > describe the original network, which used Ethereum's ECDSA transactions.
-> §11–§13 (2026-12-05), §14–§15 (2026-12-12) and §16 (2026-12-16/17) describe the current network after the switch to
+> §11–§13 (2026-12-05), §14–§15 (2026-12-12), §16 (2026-12-16/17) and §17 (2026-12-18) describe the network after the switch to
 > post-quantum ML-DSA-44 transactions ([POST-QUANTUM.md](POST-QUANTUM.md)),
 > with a new genesis, and the browser wallet ([WALLET.md](WALLET.md)). Where
 > §1–§10 mention ECDSA signing, MetaMask, `forge create`, Hardhat deployment or
 > 21,000-gas transfers, that is history: those no longer work on Ksarovar.
+> §18 (2026-12-18) covers the Phase 3b devnet, whose validators sign with
+> ML-DSA-44 instead of BLS (a new network, `devnets/phase3b`).
 
 Date: 2026-12-04. Environment: macOS 27.2 on an Apple M2 (arm64, 8 cores, 8 GB
 RAM), with darwin-amd64 builds of Go 1.27.4, ksarovar 1.17.11-stable-ksr0.1.0 and
@@ -408,3 +410,105 @@ old. The network replaced such blocks within about 30 seconds.
 **Not tested:** several machines or a real network between the nodes; 12-second
 slots; Linux; a security review by others; the wallet, faucet and explorer against
 this network (Phase 2b does not change the RPC they use).
+
+## 17. Phase 3a: post-quantum validator signatures, design and code (2026-12-18)
+
+Apple M2 (8 cores), macOS, native arm64, pinned Go 1.27.4. Phase 3a adds code
+that the nodes do not use yet ([POST-QUANTUM.md §14](POST-QUANTUM.md)), so no
+network was started: the running devnet and its BLS validators are unchanged.
+
+| Suite | Result |
+|---|---|
+| `tools/internal/pqvalidator`: BIP-39 seed, derivation, sign/verify, context separation (transaction and empty-context signatures refused, and the reverse), aggregates (order, corruption, missing and extra signers, empty), shared vector | pass |
+| `tools/cmd/ksr-attsim`: committee counts, SSZ sizes, sync committee members, verification counts, input checks | pass |
+| Whole tools module (`go test ./...`), after adding `github.com/tyler-smith/go-bip39` v1.1.0 (hash in `go.sum`; the same version as in Prysm's `go.mod`) | pass |
+| Prysm `crypto/pqvalidator`: shared vector, round trips, malformed keys and signatures, zero key, `FastAggregateVerify` / `Eth2FastAggregateVerify` / `AggregateVerify` / `VerifyMultipleSignatures` | pass |
+| `scripts/build-prysm.sh test` (all patched Prysm and go-libp2p packages) | pass |
+| Cross-implementation vector | Prysm verifies a signature made by the tools code, for the same key from the same mnemonic; the derived seeds were also computed with Python's `hashlib`/`hmac` |
+| Patches | re-applied to the verified upstream sources: all three reproduce the tested source trees |
+| `bin/ksarovar-beacon` | builds (`ksarovar-e22f32c533e9`); behaviour unchanged, the new package is not imported by the beacon node |
+
+**Measurements.** ML-DSA-44 verification 69–72 µs, signing 264 µs (hedged), one
+core. `ksr-attsim` results are in POST-QUANTUM.md §14.3.
+
+**Not tested:** ML-DSA signatures in a running beacon node or validator client
+(Phase 3b); Linux; a security review by others.
+
+## 18. Phase 3b: ML-DSA-44 validator signatures on a devnet (2026-12-18)
+
+Apple M2 (8 cores), macOS, native arm64, pinned Go 1.27.4, Prysm v7.3.2 with
+`patches/prysm` (`ksarovar-3bc9d87ebaef`, moved by rolling restarts to
+`ksarovar-f480580b7b9a` and then `ksarovar-1a8e8c738db9`, problems 3 and 5 below). Network `devnets/phase3b`
+(`KSR_PROFILE`), 4 nodes, 64 ML-DSA-44 validators, genesis
+`0x331ac461559e244e7141089b88a1b1f1104fe3742f6e259a883e4c951d54938f`, genesis
+time 1797574478 (2026-12-18 11:44:38 IST), ports next to the default network's
+(which was not touched). Design: [POST-QUANTUM.md](POST-QUANTUM.md) §14.
+
+| Suite | Result |
+|---|---|
+| `gen-genesis.sh` / `ksr-check` (24 checks, including the new "deposit contract matches the validators' key type") | 24/24 pass |
+| `tests/e2e/pq-validators.sh` at slot 128: 66 validators with 1,312-byte keys; 32 blocks in slots 97–128, each with a one-entry block signature and RANDAO reveal carrying the proposer's ID; single-entry attestations, IDs ascending; sync aggregates 16,384 seats → 2,048 entries (64 per block, one per distinct member); RANDAO mix formula on 30/30 consecutive blocks; a header with a bad signature and a signature that is not whole entries are refused (HTTP 400); finalized epoch 2 | 10/10 pass |
+| `tests/e2e/pq-p2p.sh` (Phase 2 identities on the 3b network) | 35/35 pass |
+| Deposits after genesis: 2 validators (`batch1`) through `scripts/deposit.sh` to the ML-DSA deposit contract (code hash `0xbd025f60…`), execution blocks 9 and 10 | processed: both are in the validator registry (indices 64 and 65, 1,312-byte keys, `pending_initialized`); see the next row |
+| `tests/e2e/new-validators.sh batch1`: the two deposited validators reach `active_ongoing` at their activation epoch 11, attest, earn attestation rewards (+1,189,026 gwei each in epoch 11), and all nodes agree on the finalized checkpoint | 7/7 pass |
+| Execution layer (`core`, `core/types`): the ML-DSA deposit contract run in the EVM emits a 4,192-byte log that parses into the expected 3,812-byte deposit request; a wrong root reverts; the genesis check accepts both contracts | pass |
+| `forge test` (`contracts/test/KsarovarDepositContract.t.sol`): deposit roots equal to Go's, altered signature, BLS sizes and wrong amount refused | 4/4 pass |
+| Deposit root, same deposit: Python, Go (execution layer), Solidity | equal |
+| Tools (`go test ./...`): `ksr-genesis` picks the contract from the key size, `ksr-attsim` (2,452-byte entries, `-hbs-proof` model), `pqvalidator`, `hbsig`, `hashonion`, `netcfg`, `pqkeystore`, `ksr-wallet`, `ksr-p2pkeys` | pass |
+| `scripts/build-prysm.sh test` on the final source: go-libp2p (6 packages), `beacon-chain/p2p`, initial sync, `crypto/pqvalidator`, `config/fieldparams`, `core/helpers`, `core/transition`, `core/epoch` (+ precompute), `core/fulu`, `core/requests`, `core/blocks` (without the BLS fuzz regressions), `runtime/interop`, and the Ksarovar tests in `encoding/bytesutil`, `state/stateutil`, `core/altair` and `blockchain` | 23 packages pass |
+| Patches re-applied to the verified upstream sources | reproduce the tested source tree (no difference) |
+
+**Measured on the chain.** Block signature and RANDAO reveal 2,452 bytes each;
+sync aggregate 64 entries = 156,928 bytes per block; every slot from 1 to 128
+had a block; previous-epoch target votes 2,048 of 2,048 KSR active stake (100%).
+
+**Problems found and fixed during the test.**
+
+1. *KZG sizes.* Prysm used `BLSPubkeyLength` for KZG commitments and proofs (48
+   bytes) in 32 places. With 1,312-byte keys a blob sidecar no longer encoded
+   (`TestService_BroadcastBlob` timed out). Now `KzgCommitmentSize`. The devnet
+   carries no blob transactions, so the chain had not hit it.
+2. *Orphans served as canonical (upstream Prysm).* A first devnet run forked at
+   slots 142–145 while unit tests saturated all 8 cores. After the nodes were
+   restarted with new binaries, three of them could not sync: the fourth served
+   two orphaned blocks in `BeaconBlocksByRange`, because Prysm's finalized index
+   lists every block of the epochs after a finalized checkpoint, orphans
+   included, and `IsCanonical` trusts that index for blocks that fork choice no
+   longer holds. Fixed in `blockchain.IsCanonical` (regression test
+   `TestKsarovarIsCanonical_OrphanInFinalizedIndex`); `net.sh` now also starts
+   beacon nodes with `--sync-from=head`, so a restarted node resumes from its own
+   head instead of the last justified checkpoint. The network was then
+   re-created from a new genesis, on which the results above were measured.
+3. *Aggregator selection could be ground.* `TestAttestation_IsAggregator` failed
+   in one run and passed in others: aggregator selection hashed the selection
+   proof, and ML-DSA signatures are randomised, so the result changed with each
+   signature, and a validator could re-sign until selected. Selection now hashes
+   the validator ID and the slot (POST-QUANTUM.md §14.3); tests
+   `TestAttestation_IsAggregator` and `TestKsarovarSyncAggregatorSelection` check
+   that re-signing does not change it. The devnet was moved to the new binaries
+   by a rolling restart (each beacon node back in sync from its own head within
+   6 seconds); afterwards finality continued (epoch 4) and every node's
+   validators published aggregates.
+4. *Aggregate key equality.* `PublicKey.Equals` compared key lists in order; a
+   committee aggregate minus absent keys lists the same keys in another order.
+   Verification was not affected (it matches by validator ID); `Equals` now
+   compares as a set, like a BLS point.
+5. *Attestation subnets without peers (upstream Prysm).* Every node logged a few
+   "Failed to broadcast attestation … 0 peers found to publish to" per 10 minutes
+   from genesis on. Every node runs `--subscribe-all-subnets`, but with
+   `--no-discovery` Prysm never set its persistent subnets, so a node joined only
+   the subnets of its own validators' duties: about 41 of 64 attestation topics
+   had no peer. Votes still reached the chain through aggregates (with 64
+   validators every committee member is an aggregator), so participation and
+   finality were not affected. Fixed in `p2p.RefreshPersistentSubnets` (test
+   `TestKsarovarRefreshPersistentSubnets_NoDiscovery`); after a rolling restart of
+   the beacon nodes all 64 attestation topics had 3 peers on every node. The
+   classical network has the same gap but does not log it (`--min-sync-peers 0`
+   publishes to an empty topic without waiting). The same restart also cleared a
+   one-sided connection between node3 and node4 left by the previous restart
+   (node3 listed node4 as a peer, node4 did not list node3).
+
+**Not tested:** a network of more than 4 nodes or 66 validators; Linux; blob
+transactions (disabled on Ksarovar); the builder API; a security review by
+others. Upstream Prysm tests with BLS vectors or 48/96-byte fixtures are left
+out (list in `patches/prysm/README.md`).

@@ -1,0 +1,34 @@
+{
+  "node1": {
+    "enode": "enode://391a1fcfc52d11307352a1a672e767931d062d1f2cccbd0f669195a025d6c45f545009af271de902dbf79b60b6a97770e302b551872a6d92cc4707ac80c48487@127.0.0.1:31303?pqid=2d3136625f5d2071ac83c758ff37055bb23b8627ed4e40a04ddd69bc2843e14a",
+    "cl_peer_id": "16Uiu2HAkynSbgJXPFJqHV2RWqNToFtAryCwEHy5kbX2cWH9FTxiB",
+    "cl_multiaddr": "/ip4/127.0.0.1/tcp/23000/p2p/16Uiu2HAkynSbgJXPFJqHV2RWqNToFtAryCwEHy5kbX2cWH9FTxiB",
+    "cl_multiaddr_quic": "/ip4/127.0.0.1/udp/23100/quic-v1/p2p/16Uiu2HAkynSbgJXPFJqHV2RWqNToFtAryCwEHy5kbX2cWH9FTxiB",
+    "cl_pq_peer_id": "QmbMS8JgxrB7A8HHG4yUfinbXwyHpm5LQhTCVZy1qqWm9o",
+    "cl_multiaddr_pq": "/ip4/127.0.0.1/udp/23100/quic-v1/p2p/QmbMS8JgxrB7A8HHG4yUfinbXwyHpm5LQhTCVZy1qqWm9o"
+  },
+  "node2": {
+    "enode": "enode://c90bc53046ea7178ac9c83ac55973932eb5f97c294b3b32e961451d3b0eda6d0858e92c19407f36ada78a8385e3da7e9802f60827c1d06d62b4f45e6306e18bb@127.0.0.1:31313?pqid=b58d5c7afdccffdd923f4ca04720d3097b3fcb465beaa50d661d6208b7bbac06",
+    "cl_peer_id": "16Uiu2HAmCsF2ygrBssceZ3ZwnvQGBNt5BLpAHuB5LYbs65WkYu32",
+    "cl_multiaddr": "/ip4/127.0.0.1/tcp/23010/p2p/16Uiu2HAmCsF2ygrBssceZ3ZwnvQGBNt5BLpAHuB5LYbs65WkYu32",
+    "cl_multiaddr_quic": "/ip4/127.0.0.1/udp/23110/quic-v1/p2p/16Uiu2HAmCsF2ygrBssceZ3ZwnvQGBNt5BLpAHuB5LYbs65WkYu32",
+    "cl_pq_peer_id": "QmTo5paRSaaXiRkjcU52peR9TqABab2P7P52Hq27HCkrgn",
+    "cl_multiaddr_pq": "/ip4/127.0.0.1/udp/23110/quic-v1/p2p/QmTo5paRSaaXiRkjcU52peR9TqABab2P7P52Hq27HCkrgn"
+  },
+  "node3": {
+    "enode": "enode://66a072daaa26af801304954f7ae9140a6533b5e7a3f5d4b0c4f17207d21481df65c5d2f939a64f00cfd920f93620dcf09a6f10076ff75c9bac18dcb5157ee4d4@127.0.0.1:31323?pqid=509396d4f716be146958fc2adb280f29ac83ee9aa5902b9cfce977c460cb1d45",
+    "cl_peer_id": "16Uiu2HAmNbQVnZ27mcZ7JmqXKSjKajumgCh9t2s6C9kgBt4RWFAW",
+    "cl_multiaddr": "/ip4/127.0.0.1/tcp/23020/p2p/16Uiu2HAmNbQVnZ27mcZ7JmqXKSjKajumgCh9t2s6C9kgBt4RWFAW",
+    "cl_multiaddr_quic": "/ip4/127.0.0.1/udp/23120/quic-v1/p2p/16Uiu2HAmNbQVnZ27mcZ7JmqXKSjKajumgCh9t2s6C9kgBt4RWFAW",
+    "cl_pq_peer_id": "QmNeM9kCmRxc4zpNKkrm2qQ3exezgMPdaTKftxtFJ6LBDv",
+    "cl_multiaddr_pq": "/ip4/127.0.0.1/udp/23120/quic-v1/p2p/QmNeM9kCmRxc4zpNKkrm2qQ3exezgMPdaTKftxtFJ6LBDv"
+  },
+  "node4": {
+    "enode": "enode://5c379276690ab84ca4c081a9566c35d9235c8523df84609bc8c0deb9832538bf9b2a7e794bec7d23708b18969854267c25dddbca942719e19fca4fdf924bc894@127.0.0.1:31333?pqid=b313ec9d5e6912ee9e5e7815fddc6bd8dfcbb82ee1e1d6e31798695061c3ee29",
+    "cl_peer_id": "16Uiu2HAmAXaSgX86D1QyRjBTBUAF19Jk66w111dALbg3JmUrBtE1",
+    "cl_multiaddr": "/ip4/127.0.0.1/tcp/23030/p2p/16Uiu2HAmAXaSgX86D1QyRjBTBUAF19Jk66w111dALbg3JmUrBtE1",
+    "cl_multiaddr_quic": "/ip4/127.0.0.1/udp/23130/quic-v1/p2p/16Uiu2HAmAXaSgX86D1QyRjBTBUAF19Jk66w111dALbg3JmUrBtE1",
+    "cl_pq_peer_id": "QmQYauagdzTkf1qPMq8YLUg76wWZB1UoDov2X2YD544TiU",
+    "cl_multiaddr_pq": "/ip4/127.0.0.1/udp/23130/quic-v1/p2p/QmQYauagdzTkf1qPMq8YLUg76wWZB1UoDov2X2YD544TiU"
+  }
+}

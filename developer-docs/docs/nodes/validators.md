@@ -12,11 +12,21 @@ Ethereum's proof-of-stake rules (mainnet preset) unchanged: the same rewards,
 penalties, slashing and activation queue.
 
 :::info What is different from Ethereum
-Validator signatures are still **BLS12-381**, as on Ethereum, and so are
-validator keys (EIP-2335 keystores). What changes is the **deposit
-transaction**, which is a normal Ksarovar transaction signed with ML-DSA-44,
-and the **withdrawal address**, which is a post-quantum Ksarovar account.
-Post-quantum validator signatures are on the [roadmap](../roadmap.md).
+The **deposit transaction** is a normal Ksarovar transaction signed with
+ML-DSA-44, and the **withdrawal address** is a post-quantum Ksarovar account.
+Validator signatures depend on the network:
+
+* **Phase 3b networks:** validator keys and signatures are **ML-DSA-44**
+  (1,312-byte keys, 2,452-byte signatures), made with `ksarovar-valkeys` and
+  run by the patched validator client. Deposits go to the ML-DSA deposit
+  contract.
+* **Networks created before Phase 3b:** validator signatures are
+  **BLS12-381**, as on Ethereum, with EIP-2335 keystores.
+
+The scripts in this repository (and the steps below) make and run ML-DSA-44
+validators; only `deposit.sh` still recognises both deposit contracts. A
+network created before Phase 3b needs the earlier release of the scripts and
+stock Prysm. See the [roadmap](../roadmap.md).
 :::
 
 ## Overview
@@ -122,5 +132,5 @@ The final token economics are still open decisions for a public launch.
 
 A voluntary exit stops the validator permanently. After the exit and
 withdrawal delays, the stake returns to the withdrawal address. Use Prysm's
-`prysmctl validator exit` with the validator's wallet. (Exits have not been
+`ksarovar-prysmctl validator exit` with the validator's wallet. (Exits have not been
 tested on a Ksarovar network yet.)

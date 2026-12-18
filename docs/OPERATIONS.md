@@ -14,7 +14,7 @@ temp files and the home directory of Go, Prysm and Foundry inside the project.
 | Go | 1.27.4 (pinned by `execution/geth/build/checksums.txt`) | go.dev tarball, SHA-256 verified, extracted to `.toolchain/go` |
 | Prysm | v7.3.2 `beacon-chain`, `validator`, `prysmctl` (darwin-amd64) | GitHub release binaries, SHA-256 verified, in `bin/` |
 | Prysm beacon node | v7.3.2 + `patches/prysm`, `bin/ksarovar-beacon` | built by `scripts/build-prysm.sh`; source tarball and modules verified against pinned hashes |
-| eth2-val-tools | v0.2.3 | `go install` into `bin/` |
+| eth2-val-tools | v0.2.3 | `go install` into `bin/` (BLS keys; not used since Phase 3b, which uses `bin/ksarovar-valkeys`) |
 | Foundry | v1.10.1 `forge`, `cast` | GitHub release, SHA-256 verified, in `bin/` |
 | Node.js | ≥ 20 (Hardhat 2 warns that Node 20 is end-of-life; use 22 LTS). Needed for the wallet tests. | system |
 | Google Chrome (or Chromium/Brave/Edge) | 111+ | system; for the browser wallet and its tests (`KSR_CHROME` selects the binary) |
@@ -64,6 +64,11 @@ tests/e2e/new-validators.sh node5     # post-genesis validators: deposit -> acti
 
 ## 3. Keys (once per network)
 
+Every script below works on `configs/` and `secrets/`. With
+`KSR_PROFILE=devnets/NAME` it works on that folder instead (its own
+`values.env`, `generated/`, `validators/`, `secrets/` and `network/`); the
+Phase 3b devnet is `devnets/phase3b` ([its README](../devnets/phase3b/README.md)).
+
 ```bash
 scripts/gen-keys.sh            # refuses to overwrite; --force destroys and regenerates everything
 ```
@@ -71,7 +76,7 @@ scripts/gen-keys.sh            # refuses to overwrite; --force destroys and rege
 The script creates:
 
 * EL accounts `treasury`, `node1..4`, `dev`: ML-DSA-44 keys in encrypted `ksarovar-pq-keystore` files (`secrets/el-keystore/NAME.json`) plus random passwords (`secrets/el-passwords/NAME.txt`). Plaintext 32-byte seeds are written only for node1..4 and dev, as `NAME_ADDRESS` / `NAME_PQ_SEED` lines in `secrets/devnet-private-keys.env` (devnet tooling only). Ethereum secp256k1 keys are not created: they cannot send transactions on Ksarovar.
-* A fresh BIP-39 validator mnemonic (`secrets/validator-mnemonic.txt`). Validators use EIP-2334 paths `m/12381/3600/i/0/0`: node N gets indices `[16(N−1), 16N)`.
+* A fresh BIP-39 validator mnemonic (`secrets/validator-mnemonic.txt`). Since Phase 3b, `bin/ksarovar-valkeys` derives ML-DSA-44 validator keys from it (`HMAC-SHA256(bip39Seed, "ksarovar/ml-dsa-44/validator/" || i)`, [POST-QUANTUM.md](POST-QUANTUM.md) §14.2): node N gets indices `[16(N−1), 16N)`. (Before Phase 3b these were BLS keys on EIP-2334 paths `m/12381/3600/i/0/0`.)
 * One Prysm wallet per node, `secrets/validators/nodeN/assigned/prysm` with `wallet-password.txt`.
 * `configs/validators/deposit_data.json`: 64 genesis deposits of 32 KSR each, with **0x01** withdrawal credentials pointing at each node's operator address (rewards and exits go there).
 
@@ -82,7 +87,7 @@ scripts/gen-genesis.sh          # genesis time = now + GENESIS_DELAY_SECONDS (90
 ```
 
 The script writes `configs/generated/el/genesis.json`, `configs/generated/cl/{config.yaml,genesis.ssz,genesis.json}` and
-`configs/generated/genesis-info.env`, then runs the 23 checks of `ksr-check`.
+`configs/generated/genesis-info.env`, then runs the 24 checks of `ksr-check` (Phase 3b added "deposit contract matches the validators' key type").
 **Regenerating creates a new chain.** Every node must then be re-initialised
 from the same files. To change chain parameters, edit `configs/network/values.env`
 and `allocations.json`. Chain rules (chain ID, forks, blob schedule) live in
@@ -151,8 +156,8 @@ this was observed on the devnet. All Ksarovar nodes therefore run
 |---|---|
 | Add validators after genesis | `scripts/validator-keys.sh` → `scripts/deposit.sh` → run on one node (`nodeN` set or `scripts/import-validators.sh`) → `scripts/validator-status.sh`. Step by step: [guides/03-add-validator.md](guides/03-add-validator.md). Deposit → pending → **active** observed on the post-quantum network (validator 64, TEST-REPORT.md §11.3). The deposit is a post-quantum transaction signed by `ksr-wallet`. |
 | Add a node | `scripts/add-node.sh N [--host IP] [--no-init]`: [guides/04-add-node.md](guides/04-add-node.md) |
-| List keys on a node | `HOME=.toolchain/home bin/validator accounts list --wallet-dir secrets/validators/nodeN/assigned/prysm --wallet-password-file secrets/validators/nodeN/wallet-password.txt --accept-terms-of-use` |
-| Voluntary exit | `HOME=.toolchain/home bin/prysmctl validator exit --wallet-dir … --wallet-password-file … --beacon-rpc-provider 127.0.0.1:40x0 --accept-terms-of-use` (not exercised on the devnet yet), or an EIP-7002 exit request from the withdrawal address |
+| List keys on a node | `HOME=.toolchain/home bin/ksarovar-validator accounts list --wallet-dir secrets/validators/nodeN/assigned/prysm --wallet-password-file secrets/validators/nodeN/wallet-password.txt --accept-terms-of-use` |
+| Voluntary exit | `HOME=.toolchain/home bin/ksarovar-prysmctl validator exit --wallet-dir … --wallet-password-file … --beacon-rpc-provider 127.0.0.1:40x0 --accept-terms-of-use` (not exercised on the devnet yet), or an EIP-7002 exit request from the withdrawal address |
 | Check balances / status | `scripts/validator-status.sh <set or 0xpubkey>`, or `curl 127.0.0.1:3500/eth/v1/beacon/states/head/validators/<index or pubkey>` |
 | Move a validator to another node | [guides/05](guides/05-operations-and-troubleshooting.md) §4: stop, export slashing protection, wait 2 epochs, import, start. **Never run the same key twice.** |
 

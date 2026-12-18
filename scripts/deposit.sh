@@ -45,7 +45,7 @@ if [[ -n "$KS" ]]; then
 elif [[ -n "${KSR_PQ_SEED:-}" ]]; then
   SIGNER=()   # ksr-wallet reads KSR_PQ_SEED from the environment
 else
-  KEYS="$KSR_ROOT/secrets/devnet-private-keys.env"
+  KEYS="$KSR_SECRETS/devnet-private-keys.env"
   [[ -f "$KEYS" ]] || { echo "No payer: use --keystore/--password-file or set KSR_PQ_SEED" >&2; exit 1; }
   SIGNER=(--dev dev --keys-file "$KEYS")
   echo "Payer: dev account from secrets/devnet-private-keys.env (devnet only)"
@@ -57,14 +57,22 @@ CID=$(cast chain-id --rpc-url "$RPC")
 [[ "$CID" == "$CHAIN_ID" ]] || { echo "RPC $RPC is chain $CID, not Ksarovar ($CHAIN_ID). Stopping." >&2; exit 1; }
 echo "    chain ID $CID"
 CODEHASH=$(cast keccak "$(cast code "$DEPOSIT_CONTRACT_ADDRESS" --rpc-url "$RPC")")
-[[ "$CODEHASH" == 0x6c029a23* ]] || { echo "No standard deposit contract at $DEPOSIT_CONTRACT_ADDRESS (code hash $CODEHASH)" >&2; exit 1; }
-echo "    deposit contract $DEPOSIT_CONTRACT_ADDRESS (code hash ${CODEHASH:0:10}..)"
+# Ethereum's contract (BLS validators) or Ksarovar's ML-DSA-44 one (post-quantum
+# Phase 3b, contracts/src/KsarovarDepositContract.sol). The deposits must match it.
+case "$CODEHASH" in
+  0x6c029a23*) PUBKEY_BYTES=48;   KIND="BLS" ;;
+  0xbd025f60*) PUBKEY_BYTES=1312; KIND="ML-DSA-44" ;;
+  *) echo "No Ksarovar deposit contract at $DEPOSIT_CONTRACT_ADDRESS (code hash $CODEHASH)" >&2; exit 1 ;;
+esac
+echo "    deposit contract $DEPOSIT_CONTRACT_ADDRESS ($KIND validators, code hash ${CODEHASH:0:10}..)"
 
 # One line per deposit: pubkey wc signature root amount_gwei
-LINES=$(python3 - "$FILE" "$GENESIS_FORK_VERSION" <<'EOF'
+LINES=$(python3 - "$FILE" "$GENESIS_FORK_VERSION" "$PUBKEY_BYTES" <<'EOF'
 import json, sys
-deps, fork = json.load(open(sys.argv[1])), sys.argv[2].removeprefix("0x").lower()
+deps, fork, pkb = json.load(open(sys.argv[1])), sys.argv[2].removeprefix("0x").lower(), int(sys.argv[3])
 for d in deps:
+    if len(d["pubkey"].removeprefix("0x")) != 2 * pkb:
+        sys.exit(f"deposit for {d['pubkey'][:16]}.. has a {len(d['pubkey'].removeprefix('0x')) // 2}-byte key; this network's deposit contract takes {pkb}-byte keys")
     fv = d.get("fork_version", fork).lower()
     if fv != fork:
         sys.exit(f"deposit for {d['pubkey'][:16]}.. has fork_version {fv}, Ksarovar needs {fork}")

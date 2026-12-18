@@ -19,7 +19,7 @@
 * The **execution layer (EL)** runs the EVM, holds state and the transaction pool, serves JSON-RPC, and builds payloads on request.
 * **Links between nodes** use a hybrid post-quantum key exchange (Phase 2a): RLPx with secp256k1 + ML-KEM-768 on the EL, libp2p over QUIC with TLS 1.3 X25519 + ML-KEM-768 on the CL. On both layers nodes prove an ML-DSA-44 identity (Phase 2b), and peers without one are refused. See [POST-QUANTUM.md](POST-QUANTUM.md) §12 and §13.
 * The **consensus layer (CL)** runs proof of stake: proposer selection, attestations, LMD-GHOST fork choice, Casper FFG justification and finality, rewards, penalties, slashing, the inactivity leak, deposits, exits and withdrawals. It tells the EL which head to follow and asks it for blocks.
-* The **validator client** signs blocks and attestations with BLS keys. A local slashing-protection database prevents double signing.
+* The **validator client** signs blocks and attestations with ML-DSA-44 keys on a Phase 3b network (BLS keys on a network created before it; [POST-QUANTUM.md](POST-QUANTUM.md) §14). A local slashing-protection database prevents double signing.
 
 ### Why Prysm, not Lighthouse
 
@@ -49,7 +49,7 @@ which is recommended before production (§7).
 | Client identifier | `ksarovar/v1.17.11-stable-ksr0.1.0/...` | `cmd/geth/main.go`, `internal/version/ksarovar.go` |
 | Transaction signatures | ML-DSA-44 (FIPS 204), type `0x10` only, from genesis (`postQuantumTime: 0`) | chainspec; [POST-QUANTUM.md](POST-QUANTUM.md) |
 
-Unique fork versions give Ksarovar its own BLS signing domains and libp2p fork
+Unique fork versions give Ksarovar its own validator signing domains and libp2p fork
 digest. Signatures and gossip can therefore never be replayed between Ksarovar and
 any Ethereum network. For transactions, the chain ID is part of the signed
 data, so a Ksarovar transaction is never valid on another chain. In any case,
@@ -75,7 +75,7 @@ must describe the same chain. `ksr-check` enforces all of the following;
 | `blobSchedule.prague.max = 9`, no BPO forks | `MAX_BLOBS_PER_BLOCK_ELECTRA: 9`, `BLOB_SCHEDULE: []` |
 | system contracts EIP-4788/2935/7002/7251 in `alloc` | required by Electra (beacon roots, history, withdrawal and consolidation requests) |
 | deposit contract balance = total genesis stake | sum of genesis validator balances |
-| `postQuantumTime: 0` (execution-only rule, compiled into the chainspec) | no counterpart: validator signatures stay BLS |
+| `postQuantumTime: 0` (execution-only rule, compiled into the chainspec) | no counterpart: validator signatures are ML-DSA-44 by genesis choice (the ML-DSA deposit contract and 1,312-byte keys, Phase 3b) or BLS on an older network |
 
 Generation flow (`scripts/gen-genesis.sh`):
 
@@ -153,9 +153,10 @@ upstream releases can be re-applied with `patch`.
   repository (Manifest V3, ML-DSA-44 in JavaScript from `@noble/post-quantum`).
   It reads and writes the same keys and keystores as the tools above. How it
   fits the chain and its security model: [WALLET.md](WALLET.md).
-* **Still classical:** validator BLS signatures, KZG, and the discovery protocol
-  of the execution layer (switched off). Links between nodes are post-quantum
-  since Phase 2. See POST-QUANTUM.md §8, §12 and §13.
+* **Still classical:** KZG, the discovery protocol of the execution layer
+  (switched off), and validator signatures on a network created before Phase 3b.
+  Links between nodes are post-quantum since Phase 2, validator signatures since
+  Phase 3b. See POST-QUANTUM.md §8, §12, §13 and §14.
 
 ## 6. Proof-of-stake behaviour (provided by Prysm, configured, not re-implemented)
 

@@ -189,7 +189,7 @@ A voluntary exit stops the validator for good. After the exit and withdrawal
 delay, its 32 KSR returns to the withdrawal address:
 
 ```bash
-HOME=.toolchain/home bin/prysmctl validator exit \
+HOME=.toolchain/home bin/ksarovar-prysmctl validator exit \
   --wallet-dir secrets/validators/nodeN/assigned/prysm \
   --wallet-password-file secrets/validators/nodeN/wallet-password.txt \
   --beacon-rpc-provider 127.0.0.1:4000 --accept-terms-of-use

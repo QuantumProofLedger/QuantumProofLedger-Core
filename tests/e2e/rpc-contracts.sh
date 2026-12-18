@@ -14,13 +14,15 @@
 set -euo pipefail
 source "$(dirname "$0")/../../scripts/env.sh"
 source "$KSR_NET_ENV"
-KEYS="$KSR_ROOT/secrets/devnet-private-keys.env"
+KEYS="$KSR_SECRETS/devnet-private-keys.env"
 source "$KEYS"
 export HOME="$KSR_TOOLCHAIN/home" FOUNDRY_DISABLE_NIGHTLY_WARNING=1
 
 RPC="http://127.0.0.1:${EL_HTTP_PORT_BASE}"
 WS="ws://127.0.0.1:${EL_WS_PORT_BASE}"
-IPC="$KSR_NETDIR/node1/el/ksarovar.ipc"
+# Relative to el/ (the test runs there for the IPC check): in a deep folder the
+# absolute socket path is longer than a Unix socket path may be.
+IPC="../el/ksarovar.ipc"
 NODES=$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))))' "$KSR_GEN/p2p.json" 2>/dev/null || echo 4)
 PASS=0; FAIL=0
 ok()   { PASS=$((PASS+1)); echo "  PASS  $1"; }
@@ -75,7 +77,7 @@ dev_bal="$(cast balance "$DEV_ADDRESS" --rpc-url "$RPC" --ether)"
 ok "eth_getBalance dev = $dev_bal KSR"
 expect "dev address is derived from its ML-DSA-44 key" "$(ksr-wallet address --dev dev --keys-file "$KEYS")" "$DEV_ADDRESS"
 expect "WebSocket eth_chainId" "$(cast chain-id --rpc-url "$WS")" "$CHAIN_ID"
-expect "IPC eth_chainId"       "$(cast chain-id --rpc-url "$IPC")" "$CHAIN_ID"
+expect "IPC eth_chainId"       "$(cd "$KSR_NETDIR/node1/el" && cast chain-id --rpc-url "$IPC")" "$CHAIN_ID"
 
 echo "Post-quantum KSR transfer + propagation"
 # A fresh address: an operator address would also receive validator withdrawals

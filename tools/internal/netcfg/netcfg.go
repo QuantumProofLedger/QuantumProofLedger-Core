@@ -145,6 +145,29 @@ type Deposit struct {
 	DepositDataRoot       string `json:"deposit_data_root"`
 }
 
+// Validator key types, by public key length.
+const (
+	BLSPubkeyLength   = 48   // BLS12-381 (before post-quantum Phase 3b)
+	MLDSAPubkeyLength = 1312 // ML-DSA-44 (Phase 3b)
+)
+
+// PubkeyLength returns the length in bytes of every deposit's public key, or
+// an error if the deposits mix key types or a key has another length.
+func PubkeyLength(deps []Deposit) (int, error) {
+	n := -1
+	for i, d := range deps {
+		l := len(strings.TrimPrefix(d.Pubkey, "0x")) / 2
+		if l != BLSPubkeyLength && l != MLDSAPubkeyLength {
+			return 0, fmt.Errorf("deposit %d: %d-byte public key is neither BLS (48) nor ML-DSA-44 (1312)", i, l)
+		}
+		if n != -1 && l != n {
+			return 0, fmt.Errorf("deposit %d: %d-byte public key, deposit 0 has %d: BLS and ML-DSA-44 validators cannot share a network", i, l, n)
+		}
+		n = l
+	}
+	return n, nil
+}
+
 // LoadDeposits reads a deposit_data JSON list.
 func LoadDeposits(path string) ([]Deposit, error) {
 	raw, err := os.ReadFile(path)

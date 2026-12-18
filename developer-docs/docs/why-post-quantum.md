@@ -81,12 +81,13 @@ flowchart TB
         K["Keystores<br/>(AES-256-GCM)"]
         M["Wallet message<br/>signatures"]
         L["Links between nodes: key exchange<br/>and identities (phase 2)"]
-        T ~~~ P ~~~ K ~~~ M ~~~ L
+        V["Validator signatures<br/>ML-DSA-44 (phase 3b,<br/>new network)"]
+        T ~~~ P ~~~ K ~~~ M ~~~ L ~~~ V
     end
     subgraph NEXT["🛠️ Roadmap"]
         direction LR
         R1b["Phase 1b: audit, hardening,<br/>public testnet"]
-        R3["Phase 3: post-quantum<br/>validator signatures<br/>(replacing BLS)"]
+        R3["Phase 3c: aggregation for<br/>large validator sets<br/>(prototype)"]
         R4["Phase 4: data availability<br/>without KZG, blobs back"]
     end
     NOW --> NEXT
@@ -97,7 +98,7 @@ flowchart TB
 
 | Still classical | Algorithm | Risk |
 |---|---|---|
-| Validator signatures | BLS12-381 | A quantum attacker could forge validator votes. Needs a consensus-client change. |
+| Validator signatures (networks created before Phase 3b) | BLS12-381 | A quantum attacker could forge validator votes. Phase 3b replaces BLS with ML-DSA-44 in a new network; ML-DSA does not aggregate, so it is sized for thousands of validators (aggregation: Phase 3c, prototype). |
 | Node discovery (execution layer) | secp256k1 | Switched off on Ksarovar nodes, which use a fixed peer list. With it on, a quantum attacker could forge node addresses, but not impersonate a configured peer. No funds at risk. |
 | Engine API (between the two clients) | HMAC-SHA256 | Symmetric with a 256-bit secret: already quantum-safe. |
 

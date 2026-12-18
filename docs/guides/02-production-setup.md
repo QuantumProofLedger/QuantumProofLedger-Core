@@ -99,7 +99,7 @@ Do this when you are ready to set up the servers. The chain starts
 `GENESIS_DELAY_SECONDS` later:
 
 ```bash
-scripts/gen-genesis.sh             # must end with "23 passed, 0 failed"
+scripts/gen-genesis.sh             # must end with "24 passed, 0 failed"
 cat configs/generated/genesis-info.env
 ```
 

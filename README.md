@@ -184,10 +184,11 @@ flowchart LR
         K["Keystores<br/>(AES-256-GCM)"]
         M["Wallet message<br/>signatures"]
         L["Links between nodes: key exchange<br/>and identities (phase 2)"]
+        V["Validator signatures<br/>ML-DSA-44 (phase 3b,<br/>new network)"]
     end
     subgraph NEXT["🛠️ Roadmap"]
         R1b["Phase 1b: audit, hardening,<br/>public testnet"]
-        R3["Phase 3: post-quantum<br/>validator signatures<br/>(replacing BLS)"]
+        R3["Phase 3c: aggregation for<br/>large validator sets<br/>(prototype)"]
         R4["Phase 4: data availability<br/>without KZG, blobs back"]
     end
     NOW --> R1b --> R3 --> R4
@@ -196,6 +197,16 @@ flowchart LR
 ```
 
 Details and the risk of each still-classical part: [docs/POST-QUANTUM.md](docs/POST-QUANTUM.md) §8 and §11; the node links (Phase 2): §12 and §13.
+
+**Phase 3: validator signatures are post-quantum**
+([§14](docs/POST-QUANTUM.md#14-post-quantum-validator-signatures-phase-3)).
+Since 3b every validator signature (blocks, attestations, RANDAO, sync committee,
+deposits, exits) is ML-DSA-44, with a new deposit contract and new validator keys
+(`bin/ksarovar-valkeys`). It needs a new network: `devnets/phase3b` runs 4 nodes
+and 64 ML-DSA validators (`KSR_PROFILE=devnets/phase3b`, §14.5). ML-DSA
+signatures do not aggregate, so this fits networks up to about 10,000 validators
+(`bin/ksr-attsim`); 3c, aggregation for larger sets, is a research prototype.
+A network created before 3b keeps BLS and runs with the Phase 2 binaries.
 
 ### Trade-offs, stated plainly
 
@@ -235,10 +246,10 @@ the wallet, troubleshooting) are in **[docs/guides/](docs/guides/README.md)**.
 
 ```bash
 cd ksarovar
-scripts/install-deps.sh      # once: Go, Prysm, eth2-val-tools, Foundry (SHA-256 pinned, project-local)
+scripts/install-deps.sh      # once: Go, Prysm sources, Foundry (+ eth2-val-tools, unused since 3b) (SHA-256 pinned, project-local)
 scripts/build.sh             # pinned Go 1.27.4 toolchain → bin/ksarovar, bin/ksarovar-beacon + tools
 scripts/gen-keys.sh          # once: ML-DSA-44 accounts, validator mnemonic + keystores, deposit data
-scripts/gen-genesis.sh       # EL + CL genesis (genesis = now + 90 s), cross-checked (23 checks)
+scripts/gen-genesis.sh       # EL + CL genesis (genesis = now + 90 s), cross-checked (24 checks)
 scripts/net.sh init          # initialise node1..node4 data directories
 scripts/net.sh start         # start 12 processes (EL, beacon, validator per node)
 scripts/net.sh status        # peers, head, justified/finalized epochs
@@ -282,16 +293,21 @@ bin/ksr-wallet deploy --dev dev --artifact contracts/out/KsarovarGuestbook.sol/K
 ksarovar/
 ├── execution/geth/        Ksarovar fork of go-ethereum v1.17.11 (plain source copy, no git)
 ├── patches/               the complete Ksarovar diff against upstream (scripts/make-patch.sh)
-├── bin/                   ksarovar, Prysm (beacon-chain, validator, prysmctl), forge/cast, tools
+├── bin/                   ksarovar, Prysm (beacon-chain, validator, prysmctl), ksarovar-beacon/-validator/
+│                          -prysmctl/-valkeys (ML-DSA validators, Phase 3b), forge/cast, tools
 ├── tools/                 Go tools: ksr-keygen, ksr-genesis, ksr-check, ksr-p2pkeys, ksr-wallet (CLI),
-│                          internal/pqkeystore, internal/netcfg (+ tests)
+│                          ksr-attsim (Phase 3 cost model), internal/pqkeystore, internal/netcfg,
+│                          internal/pqvalidator (Phase 3 validator signatures),
+│                          internal/hbsig, internal/hashonion (Phase 3c prototypes) (+ tests)
 ├── configs/network/       values.env (single source of truth), allocations.json
 ├── configs/validators/    public validator data: deposit_data.json, accounts.json, assignments,
 │                          deposits/<set>.json (validators added after genesis)
 ├── configs/generated/     generated EL genesis, CL config + genesis state, p2p peer table
 ├── secrets/               private keys, mnemonics, passwords, JWT (mode 0700, never share)
 ├── network/nodeN/         runtime data and logs (el/, cl/, vc/, logs/)
-├── contracts/             Solidity: guestbook example, KsarovarSignatures (ML-DSA verify library), Foundry tests
+├── devnets/phase3b/       a whole second network (KSR_PROFILE): ML-DSA validators, own ports
+├── contracts/             Solidity: guestbook example, KsarovarSignatures (ML-DSA verify library),
+│                          KsarovarDepositContract (ML-DSA validators, Phase 3b), Foundry tests
 ├── tests/e2e/             end-to-end scripts against the running network
 ├── deploy/                systemd units, nginx RPC proxy, per-server settings example
 ├── docs/guides/           step-by-step guides
@@ -332,4 +348,5 @@ to end ([TEST-REPORT.md](docs/TEST-REPORT.md)). **It is not production-ready
 yet.** Before a public launch, the items in [SECURITY.md](docs/SECURITY.md)
 must be completed: an external audit of the node changes and the wallet, gas
 re-benchmarks on production hardware, multi-machine deployment, and economic
-approval. Validator (BLS) signatures are still classical; see the roadmap above.
+approval. Validator signatures are ML-DSA-44 on a Phase 3b network (not yet
+audited); see the roadmap above.

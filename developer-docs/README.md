@@ -87,6 +87,7 @@ diagrams). Use `.mdx` only if a page needs React components.
 * The audience is external developers. Do not include local paths, machine
   names, keys, seeds, passwords or internal hostnames.
 * Keep the status honest: Ksarovar is a development network, not audited;
-  validator and P2P cryptography are still classical.
+  validator signatures are post-quantum (ML-DSA-44) only on Phase 3b networks;
+  execution-layer node discovery is still classical (and switched off).
 * Say "quantum-resistant accounts", not "quantum-proof".
 * Check commands and examples against a running network before publishing.

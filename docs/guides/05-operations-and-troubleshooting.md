@@ -63,16 +63,16 @@ A key must never sign in two places. Do it in this order:
 ```bash
 # on the OLD node
 scripts/net.sh stop-vc 2
-HOME=.toolchain/home bin/validator slashing-protection-history export --accept-terms-of-use \
+HOME=.toolchain/home bin/ksarovar-validator slashing-protection-history export --accept-terms-of-use \
   --datadir network/node2/vc --slashing-protection-export-dir .tmp/sp-export
 ```
 
 1. **Wait at least 2 epochs (13 minutes).** `scripts/validator-status.sh` shows the balance going down slightly. That is expected and proves the key is not signing anymore.
-2. Remove the keys from the old wallet (`bin/validator accounts delete --delete-public-keys 0x…`), or simply never start that validator client again.
+2. Remove the keys from the old wallet (`bin/ksarovar-validator accounts delete --delete-public-keys 0x…`), or simply never start that validator client again.
 3. On the NEW node: import the slashing-protection file, then the keys, then start:
 
 ```bash
-HOME=.toolchain/home bin/validator slashing-protection-history import --accept-terms-of-use \
+HOME=.toolchain/home bin/ksarovar-validator slashing-protection-history import --accept-terms-of-use \
   --datadir network/node5/vc --slashing-protection-json-file .tmp/sp-export/slashing_protection.json
 scripts/import-validators.sh <set> 5        # or copy the wallet for a nodeN set
 ```

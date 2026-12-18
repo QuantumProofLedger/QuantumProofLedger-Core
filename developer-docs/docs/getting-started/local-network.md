@@ -48,7 +48,7 @@ This downloads exact versions and checks every file's SHA-256 before using it:
 |---|---|---|
 | Go | 1.27.4 | `.toolchain/go` |
 | Prysm (`beacon-chain`, `validator`, `prysmctl`) | v7.3.2 | `bin/` |
-| eth2-val-tools | v0.2.3 | `bin/` |
+| eth2-val-tools | v0.2.3 | `bin/` (BLS keys; not used since Phase 3b) |
 | Foundry (`forge`, `cast`) | v1.10.1 | `bin/` |
 
 If a checksum does not match, the script deletes the file and stops.
@@ -60,8 +60,9 @@ scripts/build.sh
 ```
 
 This builds `bin/ksarovar` (the execution client), the `ksr-wallet` CLI and
-helper tools, then `bin/ksarovar-beacon` (the Prysm beacon node with
-post-quantum node identities). It prints the version:
+helper tools, then the patched Prysm: `bin/ksarovar-beacon` (post-quantum node
+identities and ML-DSA-44 validator signatures), `bin/ksarovar-validator`,
+`bin/ksarovar-prysmctl` and `bin/ksarovar-valkeys` (validator keys). It prints the version:
 
 ```text
 Ksarovar
@@ -103,8 +104,8 @@ scripts/net.sh init
 scripts/net.sh start
 ```
 
-* `gen-genesis.sh` writes the genesis files and runs 23 consistency checks.
-  It must end with `23 passed, 0 failed`.
+* `gen-genesis.sh` writes the genesis files and runs 24 consistency checks.
+  It must end with `24 passed, 0 failed`.
 * `net.sh init` prepares the data folders `network/node1` to `node4`. It
   **erases** any old chain data there.
 * `net.sh start` starts, per node, the execution client, the beacon node and
