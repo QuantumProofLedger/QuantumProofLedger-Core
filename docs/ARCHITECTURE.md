@@ -8,8 +8,8 @@
   127.0.0.1:303x3│   JSON-RPC  HTTP :85x5  (WS :8546 on node1)  IPC           │
                  │   Engine API :85x1, JWT secrets/jwt/nodeN.hex, localhost    │
                  │        ▲ forkchoiceUpdated / newPayload / getPayload        │
-                 │ beacon-chain (Prysm v7.3.2)                                 │
-  libp2p (CL) ◄──┤   gossip/req-resp QUIC :131x0 (hybrid PQ), TCP :130x0       │
+                 │ ksarovar-beacon (Prysm v7.3.2 + patches/prysm)              │
+  libp2p (CL) ◄──┤   gossip/req-resp QUIC :131x0 (post-quantum)                │
   127.0.0.1      │   gRPC :40x0 (validator)  Beacon API :35x0 (localhost)      │
                  │        ▲                                                    │
                  │ validator (Prysm) with 16 keys + slashing-protection DB     │
@@ -17,7 +17,7 @@
 ```
 
 * The **execution layer (EL)** runs the EVM, holds state and the transaction pool, serves JSON-RPC, and builds payloads on request.
-* **Links between nodes** use a hybrid post-quantum key exchange (Phase 2a): RLPx with secp256k1 + ML-KEM-768 on the EL (peers without it are refused), libp2p over QUIC with TLS 1.3 X25519 + ML-KEM-768 on the CL. See [POST-QUANTUM.md](POST-QUANTUM.md) §12.
+* **Links between nodes** use a hybrid post-quantum key exchange (Phase 2a): RLPx with secp256k1 + ML-KEM-768 on the EL, libp2p over QUIC with TLS 1.3 X25519 + ML-KEM-768 on the CL. On both layers nodes prove an ML-DSA-44 identity (Phase 2b), and peers without one are refused. See [POST-QUANTUM.md](POST-QUANTUM.md) §12 and §13.
 * The **consensus layer (CL)** runs proof of stake: proposer selection, attestations, LMD-GHOST fork choice, Casper FFG justification and finality, rewards, penalties, slashing, the inactivity leak, deposits, exits and withdrawals. It tells the EL which head to follow and asks it for blocks.
 * The **validator client** signs blocks and attestations with BLS keys. A local slashing-protection database prevents double signing.
 
@@ -91,11 +91,14 @@ values.env + allocations.json + accounts.json + deposit_data.json
 ## 4. Geth modifications
 
 All changes are in `execution/geth`. The complete diff against the verified
-upstream tarball is in `patches/ksarovar-geth-v1.17.11.patch` (48 files, about +2,970/−80
-lines, most of it new files and tests; the −80 are mostly a regenerated, re-aligned `p2p/config_toml.go`). Regenerate it with `scripts/make-patch.sh`.
+upstream tarball is in `patches/ksarovar-geth-v1.17.11.patch` (65 files, about +4,850/−90
+lines, most of it new files and tests; the −90 are mostly a regenerated, re-aligned `p2p/config_toml.go`). Regenerate it with `scripts/make-patch.sh`.
 Rows 1–10 are the original network fork; rows 11–20 are the post-quantum
 transaction change (2026-12-05), described in detail in [POST-QUANTUM.md](POST-QUANTUM.md);
-rows 21–23 are the post-quantum key exchange between nodes (Phase 2a, 2026-12-12), POST-QUANTUM.md §12.
+rows 21–23 are the post-quantum key exchange between nodes (Phase 2a, 2026-12-12), POST-QUANTUM.md §12;
+rows 24–26 are the post-quantum node identities (Phase 2b, 2026-12-16), POST-QUANTUM.md §13.
+Row 27 fixes a sync problem in upstream that was found while testing Phase 2b.
+The beacon node is patched too: [`patches/prysm`](../patches/prysm/README.md).
 
 | # | File(s) | Change | Why |
 |---|---|---|---|
@@ -122,6 +125,10 @@ rows 21–23 are the post-quantum key exchange between nodes (Phase 2a, 2026-12-
 | 21 | `p2p/rlpx/rlpx_ksarovar.go` (new), `p2p/rlpx/rlpx.go` | Hybrid RLPx handshake: ML-KEM-768 encapsulation key in auth, ciphertext in auth-ack (EIP-8 extra field, version 5), both mixed into the session secret; a peer that does not complete it is refused | Node traffic recorded today stays secret against a future quantum computer (Go's `crypto/mlkem`, no new dependency) |
 | 22 | `p2p/config.go`, `p2p/config_toml.go`, `p2p/server.go`, `cmd/utils/flags.go`, `cmd/geth/main.go` | `AllowClassicalHandshake` / `--rlpx.allowclassical`, off by default | Only for upgrading a running network (POST-QUANTUM.md §12.4) |
 | 23 | `p2p/peer.go` | `admin_peers` shows `network.postQuantum` | Operators and `tests/e2e/pq-p2p.sh` can check every link |
+| 24 | `p2p/pqnode/` (new), `p2p/enode/pqid_ksarovar.go` (new), `p2p/enode/urlv4.go`, `node/config.go`, `node/node.go`, `cmd/utils/flags.go`, `cmd/geth/main.go` | ML-DSA-44 node key (`--nodekeypq`), its 32-byte ID `pqid` in enode URLs and node records | A node identity that a quantum computer cannot forge. The secp256k1 key stays for the enode ID, records and discovery |
+| 25 | `p2p/rlpx/identity_ksarovar.go` (new), `rlpx_ksarovar.go`, `rlpx.go` | Both sides sign the RLPx handshake with their ML-DSA-44 key, in the first encrypted frame | Proves the identity for this one session; no extra round trip |
+| 26 | `p2p/identity_ksarovar.go` (new), `p2p/server.go`, `transport.go`, `peer.go`, `config.go`, `cmd/devp2p` | Pins the identity of every static and trusted peer; refuses peers without one unless `--rlpx.allowclassicalid`; `admin_peers` shows `network.pqIdentity` | A configured peer cannot be impersonated, whatever the network says about it |
+| 27 | `eth/backend.go` | Offers the sync protocol `snap/2` only if the node itself syncs with it (it needs the Amsterdam fork); upstream offers it in full sync too | A node that was down for more than about 128 blocks lost all its peers until its next restart (§7, item 12). Not related to post-quantum security |
 
 **Deliberately not changed:** the EVM (apart from the three new precompiles),
 the fee market (EIP-1559; only the intrinsic gas grew), `consensus/beacon`,
@@ -146,9 +153,9 @@ upstream releases can be re-applied with `patch`.
   repository (Manifest V3, ML-DSA-44 in JavaScript from `@noble/post-quantum`).
   It reads and writes the same keys and keystores as the tools above. How it
   fits the chain and its security model: [WALLET.md](WALLET.md).
-* **Still classical:** validator BLS signatures, P2P node identities, KZG. The
-  key exchange between nodes is hybrid post-quantum since Phase 2a. See
-  POST-QUANTUM.md §8 and §12.
+* **Still classical:** validator BLS signatures, KZG, and the discovery protocol
+  of the execution layer (switched off). Links between nodes are post-quantum
+  since Phase 2. See POST-QUANTUM.md §8, §12 and §13.
 
 ## 6. Proof-of-stake behaviour (provided by Prysm, configured, not re-implemented)
 
@@ -200,7 +207,8 @@ finalizes; two nodes down (50%) keeps producing blocks but stops finalizing.
    same way. New blocks built on the checkpoint carry an older justified epoch
    than the store's, so fork choice treats them as not viable (weight 0, head
    never moves). geth then logs `Ignoring beacon update to old head while
-   syncing` and Prysm `Could not build block … nil payload`. The only tested
+   syncing` and Prysm `Could not build block … nil payload`; or the beacon nodes
+   only log `Waiting for enough suitable peers before syncing` (§16). The only tested
    recovery was a new genesis. Operational rule: never stop all nodes at once;
    restart one at a time. Before production, investigate client-side recovery
    (e.g. checkpoint sync from a saved finalized state, or a second CL client) and
@@ -217,3 +225,17 @@ finalizes; two nodes down (50%) keeps producing blocks but stops finalizing.
 11. **Bigger transactions.** A transfer is ~3.8 KB instead of ~110 bytes, so
     block history and transaction-pool bandwidth grow accordingly (a full
     block of transfers ≈ 2.5 MB).
+12. **A node far behind needs snap sync, even with `--syncmode full`.** While a
+    beacon node catches up, it hands blocks to its execution client without moving
+    the head. After about 128 such blocks geth no longer has the state of its old
+    head and falls back to snap sync. Unmodified go-ethereum 1.17.11 then stays
+    without peers until it is restarted: it offered `snap/2` at startup but needs a
+    request that only `snap/1` has, so peers disconnect it (`invalid message code:
+    6`). Ksarovar offers `snap/1` only (table above, row 27). The affected case
+    is any node that was down for more than about 128 blocks (26 minutes) or that joins
+    later.
+13. **`--min-sync-peers 1`.** `scripts/net.sh` passes it so that a restarted beacon
+    node fetches the missing blocks before its validators work; with 0, the former
+    value, such a node could build its own chain. Stock Prysm would wait forever
+    with 1 when no peer is ahead, for example when a whole network first starts more than one epoch
+    after genesis. `ksarovar-beacon` stops waiting after 30 seconds.

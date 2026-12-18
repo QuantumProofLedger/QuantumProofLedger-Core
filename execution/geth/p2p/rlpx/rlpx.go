@@ -37,6 +37,8 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/crypto/ecies"
 	"github.com/ethereum/go-ethereum/crypto/keccak"
+	"github.com/ethereum/go-ethereum/crypto/pqsig"
+	"github.com/ethereum/go-ethereum/p2p/pqnode"
 	"github.com/ethereum/go-ethereum/rlp"
 	"github.com/golang/snappy"
 )
@@ -60,6 +62,11 @@ type Conn struct {
 	// Ksarovar: hybrid post-quantum handshake policy and result.
 	allowClassical bool
 	postQuantum    bool
+
+	// Ksarovar: post-quantum node identities, see SetIdentity.
+	identity        *pqsig.PrivateKey
+	allowNoIdentity bool
+	peerIdentity    *pqnode.ID
 }
 
 // sessionState contains the session keys.
@@ -307,6 +314,7 @@ func (c *Conn) Handshake(prv *ecdsa.PrivateKey) (*ecdsa.PublicKey, error) {
 		err error
 		h   handshakeState
 	)
+	h.setIdentity(c.identity, &prv.PublicKey)
 	if c.dialDest != nil {
 		sec, err = h.runInitiator(c.conn, prv, c.dialDest)
 	} else {
@@ -322,7 +330,10 @@ func (c *Conn) Handshake(prv *ecdsa.PrivateKey) (*ecdsa.PublicKey, error) {
 	c.InitWithSecrets(sec)
 	c.session.rbuf = h.rbuf
 	c.session.wbuf = h.wbuf
-	return sec.remote, err
+	if err := c.proveIdentity(&h); err != nil {
+		return nil, err
+	}
+	return sec.remote, nil
 }
 
 // InitWithSecrets injects connection secrets as if a handshake had
@@ -390,6 +401,7 @@ type handshakeState struct {
 	randomPrivKey        *ecies.PrivateKey // ecdhe-random
 	remoteRandomPub      *ecies.PublicKey  // ecdhe-random-pubk
 	hybridState                            // Ksarovar: ML-KEM-768 half
+	identityState                          // Ksarovar: ML-DSA-44 node identities
 
 	rbuf readBuffer
 	wbuf writeBuffer
@@ -485,6 +497,7 @@ func (h *handshakeState) secrets(auth, authResp []byte) (Secrets, error) {
 		return Secrets{}, err
 	}
 	ecdheSecret = h.hybridSecret(ecdheSecret)
+	h.setTranscript(auth, authResp, ecdheSecret)
 
 	// derive base secrets from ephemeral key agreement
 	sharedSecret := crypto.Keccak256(ecdheSecret, crypto.Keccak256(h.respNonce, h.initNonce))

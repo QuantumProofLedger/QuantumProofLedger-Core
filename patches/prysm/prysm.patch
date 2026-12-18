@@ -1,0 +1,769 @@
+--- a/beacon-chain/node/node.go
++++ b/beacon-chain/node/node.go
+@@ -720,6 +720,8 @@
+ 		HostAddress:           cliCtx.String(cmd.P2PHost.Name),
+ 		HostDNS:               cliCtx.String(cmd.P2PHostDNS.Name),
+ 		PrivateKey:            cliCtx.String(cmd.P2PPrivKey.Name),
++		PQPrivateKey:          cliCtx.String(cmd.P2PPQPrivKey.Name),
++		PQAllowClassical:      cliCtx.Bool(cmd.P2PPQAllowClassical.Name),
+ 		StaticPeerID:          cliCtx.Bool(cmd.P2PStaticID.Name),
+ 		QUICPort:              cliCtx.Uint(cmd.P2PQUICPort.Name),
+ 		TCPPort:               cliCtx.Uint(cmd.P2PTCPPort.Name),
+--- a/beacon-chain/p2p/config.go
++++ b/beacon-chain/p2p/config.go
+@@ -38,6 +38,8 @@
+ 	HostAddress           string
+ 	HostDNS               string
+ 	PrivateKey            string
++	PQPrivateKey          string // Ksarovar: file with the ML-DSA-44 identity
++	PQAllowClassical      bool   // Ksarovar: also accept classical peers and TCP
+ 	DataDir               string
+ 	DiscoveryDir          string
+ 	QUICPort              uint
+--- a/beacon-chain/p2p/connection_gater.go
++++ b/beacon-chain/p2p/connection_gater.go
+@@ -67,7 +67,12 @@
+ }
+ 
+ // InterceptUpgraded tests whether a fully capable connection is allowed.
+-func (*Service) InterceptUpgraded(_ network.Conn) (allow bool, reason control.DisconnectReason) {
++func (s *Service) InterceptUpgraded(conn network.Conn) (allow bool, reason control.DisconnectReason) {
++	if !s.allowIdentity(conn.RemotePublicKey()) {
++		log.WithFields(logrus.Fields{"peer": conn.RemoteMultiaddr(), "peerID": conn.RemotePeer(),
++			"reason": "no ML-DSA-44 identity"}).Debug("Refusing connection")
++		return false, 0
++	}
+ 	return true, 0
+ }
+ 
+--- a/beacon-chain/p2p/options.go
++++ b/beacon-chain/p2p/options.go
+@@ -93,10 +93,16 @@
+ 			return nil, errors.Wrapf(err, "cannot produce multiaddr format from %s:%d", cfg.LocalIP, cfg.TCPPort)
+ 		}
+ 	}
++	multiaddrs = s.usableAddrs(multiaddrs)
+ 	ifaceKey, err := ecdsaprysm.ConvertToInterfacePrivkey(priKey)
+ 	if err != nil {
+ 		return nil, errors.Wrap(err, "cannot convert private key to interface private key. (Private key not displayed in logs for security reasons)")
+ 	}
++	identity := privKeyOption(priKey)
++	if s.pqKey != nil {
++		ifaceKey = s.pqKey
++		identity = libp2p.Identity(s.pqKey)
++	}
+ 	id, err := peer.IDFromPublicKey(ifaceKey.GetPublic())
+ 	if err != nil {
+ 		return nil, errors.Wrapf(err, "cannot get ID from public key: %s", ifaceKey.GetPublic().Type().String())
+@@ -104,16 +110,18 @@
+ 	log.Infof("Running node with peer id of %s ", id.String())
+ 
+ 	options := []libp2p.Option{
+-		privKeyOption(priKey),
++		identity,
+ 		libp2p.ListenAddrs(multiaddrs...),
+ 		libp2p.UserAgent(version.BuildData()),
+ 		libp2p.ConnectionGater(s),
+-		libp2p.Transport(libp2ptcp.NewTCPTransport),
+ 		libp2p.DefaultMuxers,
+ 		libp2p.Muxer("/mplex/6.7.0", mplex.DefaultTransport),
+ 		libp2p.Security(noise.ID, noise.New),
+ 		libp2p.Ping(false), // Disable Ping Service.
+ 	}
++	if !s.quicOnly() {
++		options = append(options, libp2p.Transport(libp2ptcp.NewTCPTransport))
++	}
+ 	options, err = setConnManagerOption(s.cfg, options)
+ 	if err != nil {
+ 		return nil, errors.Wrap(err, "set connection manager option")
+@@ -144,7 +152,7 @@
+ 			if err != nil {
+ 				log.WithError(err).Error("Unable to create external multiaddress")
+ 			} else {
+-				addrs = append(addrs, externalMultiaddrs...)
++				addrs = append(addrs, s.usableAddrs(externalMultiaddrs)...)
+ 			}
+ 			return addrs
+ 		}))
+@@ -152,7 +160,11 @@
+ 
+ 	if cfg.HostDNS != "" {
+ 		options = append(options, libp2p.AddrsFactory(func(addrs []ma.Multiaddr) []ma.Multiaddr {
+-			external, err := ma.NewMultiaddr(fmt.Sprintf("/dns4/%s/tcp/%d", cfg.HostDNS, cfg.TCPPort))
++			addr := fmt.Sprintf("/dns4/%s/tcp/%d", cfg.HostDNS, cfg.TCPPort)
++			if s.quicOnly() {
++				addr = fmt.Sprintf("/dns4/%s/udp/%d/quic-v1", cfg.HostDNS, cfg.QUICPort)
++			}
++			external, err := ma.NewMultiaddr(addr)
+ 			if err != nil {
+ 				log.WithError(err).Error("Unable to create external multiaddress")
+ 			} else {
+--- a/beacon-chain/p2p/pq_ksarovar.go
++++ b/beacon-chain/p2p/pq_ksarovar.go
+@@ -0,0 +1,105 @@
++package p2p
++
++import (
++	"bytes"
++	"encoding/hex"
++	"os"
++
++	"github.com/OffchainLabs/prysm/v7/config/features"
++	gCrypto "github.com/ethereum/go-ethereum/crypto"
++	"github.com/ethereum/go-ethereum/p2p/enode"
++	"github.com/libp2p/go-libp2p/core/crypto"
++	"github.com/libp2p/go-libp2p/core/crypto/pb"
++	"github.com/libp2p/go-libp2p/core/peer"
++	ma "github.com/multiformats/go-multiaddr"
++	mh "github.com/multiformats/go-multihash"
++	"github.com/pkg/errors"
++)
++
++// Ksarovar: ML-DSA-44 libp2p identities.
++//
++// With Config.PQPrivateKey set, the host's libp2p identity is an ML-DSA-44 key
++// instead of the secp256k1 key. Such a node speaks QUIC only, because the Noise
++// handshake used over TCP has no post-quantum key exchange, and refuses peers
++// with any other kind of identity. Config.PQAllowClassical lifts both limits
++// while a network is being upgraded.
++
++// pqNodeIDContext separates the node IDs of hashed peer IDs from other uses of
++// Keccak-256. A secp256k1 node ID is the hash of a 64-byte public key, so the
++// two kinds of ID cannot collide.
++const pqNodeIDContext = "ksarovar/cl-node-id/v1"
++
++// pqPrivKey reads the node's ML-DSA-44 identity, or returns nil if none is
++// configured. The file has the key's 32-byte seed in hex.
++func pqPrivKey(cfg *Config) (crypto.PrivKey, error) {
++	if cfg.PQPrivateKey == "" {
++		if cfg.PQAllowClassical {
++			return nil, errors.New("allowing classical peers needs an ML-DSA-44 p2p key (--p2p-pq-priv-key)")
++		}
++		return nil, nil
++	}
++	// Discovery builds peer IDs from the secp256k1 key of a node record, which
++	// is not the identity of a node that has an ML-DSA-44 key.
++	if !cfg.NoDiscovery {
++		return nil, errors.New("an ML-DSA-44 p2p key needs --no-discovery and static peers")
++	}
++	if !features.Get().EnableQUIC {
++		return nil, errors.New("an ML-DSA-44 p2p key cannot be used with --disable-quic")
++	}
++	src, err := os.ReadFile(cfg.PQPrivateKey) // #nosec G304
++	if err != nil {
++		return nil, errors.Wrap(err, "read ML-DSA-44 p2p key")
++	}
++	// The contents must not appear in the error.
++	seed, err := hex.DecodeString(string(bytes.TrimSpace(src)))
++	if err != nil {
++		return nil, errors.Errorf("ML-DSA-44 p2p key file %s is not hex", cfg.PQPrivateKey)
++	}
++	key, err := crypto.UnmarshalMLDSA44PrivateKey(seed)
++	if err != nil {
++		return nil, errors.Wrapf(err, "ML-DSA-44 p2p key file %s", cfg.PQPrivateKey)
++	}
++	return key, nil
++}
++
++// quicOnly reports whether the host must not use TCP.
++func (s *Service) quicOnly() bool {
++	return s.pqKey != nil && !s.cfg.PQAllowClassical
++}
++
++// allowIdentity reports whether a peer with this public key may connect.
++func (s *Service) allowIdentity(key crypto.PubKey) bool {
++	if !s.quicOnly() {
++		return true
++	}
++	return key != nil && key.Type() == pb.KeyType_MLDSA44
++}
++
++// usableAddrs drops the TCP addresses of a QUIC-only host.
++func (s *Service) usableAddrs(addrs []ma.Multiaddr) []ma.Multiaddr {
++	if !s.quicOnly() {
++		return addrs
++	}
++	var out []ma.Multiaddr
++	for _, addr := range addrs {
++		if _, err := addr.ValueForProtocol(ma.P_QUIC_V1); err == nil {
++			out = append(out, addr)
++		}
++	}
++	return out
++}
++
++// hashedPeerID reports whether a peer ID is a SHA-256 hash of the public key.
++// That is the form for large keys such as ML-DSA-44; secp256k1 peer IDs contain
++// the key itself.
++func hashedPeerID(pid peer.ID) bool {
++	h, err := mh.Decode([]byte(pid))
++	return err == nil && h.Code == mh.SHA2_256
++}
++
++// hashedPeerNodeID is the node ID of a peer with a hashed peer ID. It decides
++// which data columns the peer keeps, so every node must derive the same one, and
++// it must follow from the peer ID alone.
++func hashedPeerNodeID(pid peer.ID) enode.ID {
++	return enode.ID(gCrypto.Keccak256Hash([]byte(pqNodeIDContext), []byte(pid)))
++}
+--- a/beacon-chain/p2p/pq_ksarovar_test.go
++++ b/beacon-chain/p2p/pq_ksarovar_test.go
+@@ -0,0 +1,246 @@
++package p2p
++
++import (
++	"context"
++	"encoding/hex"
++	"net"
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++	"time"
++
++	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/peers"
++	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/peers/scorers"
++	"github.com/OffchainLabs/prysm/v7/config/features"
++	leakybucket "github.com/OffchainLabs/prysm/v7/container/leaky-bucket"
++	"github.com/OffchainLabs/prysm/v7/testing/require"
++	"github.com/libp2p/go-libp2p"
++	"github.com/libp2p/go-libp2p/core/crypto"
++	"github.com/libp2p/go-libp2p/core/host"
++	"github.com/libp2p/go-libp2p/core/network"
++	"github.com/libp2p/go-libp2p/core/peer"
++	ma "github.com/multiformats/go-multiaddr"
++)
++
++func enableQUIC(t *testing.T) {
++	t.Cleanup(features.InitWithReset(&features.Flags{EnableQUIC: true}))
++}
++
++func writeSeed(t *testing.T, contents string) string {
++	path := filepath.Join(t.TempDir(), "cl-p2p-key-pq")
++	require.NoError(t, os.WriteFile(path, []byte(contents), 0o600))
++	return path
++}
++
++func seedHex(b byte) string { return strings.Repeat(hex.EncodeToString([]byte{b}), 32) }
++
++func TestPQPrivKey(t *testing.T) {
++	seed := seedHex(7)
++	t.Run("not configured", func(t *testing.T) {
++		key, err := pqPrivKey(&Config{})
++		require.NoError(t, err)
++		require.Equal(t, true, key == nil)
++	})
++	t.Run("upgrade flag alone", func(t *testing.T) {
++		_, err := pqPrivKey(&Config{PQAllowClassical: true})
++		require.ErrorContains(t, "--p2p-pq-priv-key", err)
++	})
++	t.Run("needs QUIC", func(t *testing.T) {
++		t.Cleanup(features.InitWithReset(&features.Flags{}))
++		_, err := pqPrivKey(&Config{NoDiscovery: true, PQPrivateKey: writeSeed(t, seed)})
++		require.ErrorContains(t, "--disable-quic", err)
++	})
++
++	enableQUIC(t)
++	t.Run("needs no discovery", func(t *testing.T) {
++		_, err := pqPrivKey(&Config{PQPrivateKey: writeSeed(t, seed)})
++		require.ErrorContains(t, "--no-discovery", err)
++	})
++	t.Run("reads the seed", func(t *testing.T) {
++		for _, contents := range []string{seed, seed + "\n"} {
++			key, err := pqPrivKey(&Config{NoDiscovery: true, PQPrivateKey: writeSeed(t, contents)})
++			require.NoError(t, err)
++			raw, err := key.Raw()
++			require.NoError(t, err)
++			require.Equal(t, seed, hex.EncodeToString(raw))
++		}
++	})
++	t.Run("damaged files", func(t *testing.T) {
++		for _, contents := range []string{"", seed[:62], seed + "07", "zz" + seed[2:]} {
++			_, err := pqPrivKey(&Config{NoDiscovery: true, PQPrivateKey: writeSeed(t, contents)})
++			require.NotNil(t, err)
++			require.Equal(t, false, strings.Contains(err.Error(), seed[:16]), "key material in the error")
++		}
++		_, err := pqPrivKey(&Config{NoDiscovery: true, PQPrivateKey: filepath.Join(t.TempDir(), "missing")})
++		require.NotNil(t, err)
++	})
++}
++
++// The peer and node ID of the all-zero seed.
++const (
++	wantPQPeerID = "QmUM8oQwjK8YDC7GhYQUkxuPtEmy4rG5LxD8XEJG6R9Tu7"
++	wantPQNodeID = "4932826982b85753b6a0740bf17f7d1cefdf79066a4ae0b473363beb3c75f2d2"
++)
++
++// The expected values are fixed: if they change, nodes disagree on which data
++// columns a peer keeps.
++func TestPQNodeID(t *testing.T) {
++	enableQUIC(t)
++	key, err := pqPrivKey(&Config{NoDiscovery: true, PQPrivateKey: writeSeed(t, strings.Repeat("00", 32))})
++	require.NoError(t, err)
++	pid, err := peer.IDFromPrivateKey(key)
++	require.NoError(t, err)
++
++	own := (&Service{pqKey: key}).NodeID()
++	theirs, err := ConvertPeerIDToNodeID(pid)
++	require.NoError(t, err)
++	require.Equal(t, own, theirs)
++	require.Equal(t, wantPQPeerID, pid.String())
++	require.Equal(t, wantPQNodeID, own.String())
++
++	// The secp256k1 key no longer decides the node ID.
++	_, secp := createAddrAndPrivKey(t)
++	require.Equal(t, own, (&Service{pqKey: key, privKey: secp}).NodeID())
++}
++
++// newPQHost starts a libp2p host with the options of a real node.
++func newPQHost(t *testing.T, cfg *Config) (*Service, host.Host) {
++	_, secp := createAddrAndPrivKey(t)
++	cfg.NoDiscovery, cfg.MaxPeers = true, 10
++	cfg.LocalIP = "127.0.0.1"
++	pqKey, err := pqPrivKey(cfg)
++	require.NoError(t, err)
++	s := &Service{
++		started:   true,
++		cfg:       cfg,
++		privKey:   secp,
++		pqKey:     pqKey,
++		ipLimiter: leakybucket.NewCollector(100, 100, time.Second, false),
++		peers: peers.NewStatus(t.Context(), &peers.StatusConfig{
++			PeerLimit: 10, ScorerParams: &scorers.Config{},
++		}),
++	}
++	s.addrFilter, err = configureFilter(cfg)
++	require.NoError(t, err)
++	opts, err := s.buildOptions(net.ParseIP("127.0.0.1"), secp)
++	require.NoError(t, err)
++	h, err := libp2p.New(opts...)
++	require.NoError(t, err)
++	t.Cleanup(func() { require.NoError(t, h.Close()) })
++	s.host = h
++	return s, h
++}
++
++func quicInfo(t *testing.T, h host.Host) peer.AddrInfo {
++	info := peer.AddrInfo{ID: h.ID()}
++	for _, a := range h.Addrs() {
++		if _, err := a.ValueForProtocol(ma.P_QUIC_V1); err == nil {
++			info.Addrs = append(info.Addrs, a)
++		}
++	}
++	require.NotEqual(t, 0, len(info.Addrs))
++	return info
++}
++
++// connects reports whether the two hosts stay connected. A refusing listener
++// closes the connection only after the dialer has finished its handshake.
++func connects(t *testing.T, from, to host.Host) bool {
++	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
++	defer cancel()
++	if err := from.Connect(ctx, quicInfo(t, to)); err != nil {
++		return false
++	}
++	for range 20 {
++		time.Sleep(20 * time.Millisecond)
++		if from.Network().Connectedness(to.ID()) != network.Connected ||
++			to.Network().Connectedness(from.ID()) != network.Connected {
++			return false
++		}
++	}
++	return true
++}
++
++func TestPQHostConnections(t *testing.T) {
++	enableQUIC(t)
++	strict := func(b byte) *Config { return &Config{PQPrivateKey: writeSeed(t, seedHex(b))} }
++	upgrading := func(b byte) *Config {
++		return &Config{PQPrivateKey: writeSeed(t, seedHex(b)), PQAllowClassical: true}
++	}
++	for _, tt := range []struct {
++		name     string
++		from, to *Config
++		want     bool
++	}{
++		{"strict to strict", strict(1), strict(2), true},
++		{"strict to upgrading", strict(1), upgrading(2), true},
++		{"upgrading to strict", upgrading(1), strict(2), true},
++		{"upgrading to classical", upgrading(1), &Config{}, true},
++		{"classical to upgrading", &Config{}, upgrading(2), true},
++		{"classical to classical", &Config{}, &Config{}, true},
++		{"strict to classical", strict(1), &Config{}, false},
++		{"classical to strict", &Config{}, strict(2), false},
++	} {
++		t.Run(tt.name, func(t *testing.T) {
++			_, from := newPQHost(t, tt.from)
++			_, to := newPQHost(t, tt.to)
++			require.Equal(t, tt.want, connects(t, from, to))
++		})
++	}
++}
++
++func TestPQHostAddresses(t *testing.T) {
++	enableQUIC(t)
++	isTCP := func(a ma.Multiaddr) bool { _, err := a.ValueForProtocol(ma.P_TCP); return err == nil }
++	count := func(h host.Host) (tcp int) {
++		for _, a := range h.Addrs() {
++			if isTCP(a) {
++				tcp++
++			}
++		}
++		return tcp
++	}
++	path := writeSeed(t, seedHex(1))
++
++	s, h := newPQHost(t, &Config{PQPrivateKey: path, HostAddress: "10.1.2.3", TCPPort: 0, QUICPort: 0})
++	require.Equal(t, 0, count(h))
++	pid, err := peer.IDFromPrivateKey(s.pqKey)
++	require.NoError(t, err)
++	require.Equal(t, pid, h.ID())
++
++	_, h = newPQHost(t, &Config{PQPrivateKey: path, HostDNS: "node.example", QUICPort: 0})
++	require.Equal(t, 0, count(h))
++
++	_, h = newPQHost(t, &Config{PQPrivateKey: path, PQAllowClassical: true})
++	require.NotEqual(t, 0, count(h))
++
++	_, h = newPQHost(t, &Config{})
++	require.NotEqual(t, 0, count(h))
++
++	// A QUIC-only node cannot dial a TCP address.
++	_, strict := newPQHost(t, &Config{PQPrivateKey: writeSeed(t, seedHex(2))})
++	_, up := newPQHost(t, &Config{PQPrivateKey: path, PQAllowClassical: true})
++	info := peer.AddrInfo{ID: up.ID()}
++	for _, a := range up.Addrs() {
++		if isTCP(a) {
++			info.Addrs = append(info.Addrs, a)
++		}
++	}
++	require.NotNil(t, strict.Connect(t.Context(), info))
++}
++
++func TestPQAllowIdentity(t *testing.T) {
++	enableQUIC(t)
++	path := writeSeed(t, seedHex(1))
++	key, err := pqPrivKey(&Config{NoDiscovery: true, PQPrivateKey: path})
++	require.NoError(t, err)
++	_, secp, err := crypto.GenerateSecp256k1Key(nil)
++	require.NoError(t, err)
++
++	strict := &Service{cfg: &Config{}, pqKey: key}
++	require.Equal(t, true, strict.allowIdentity(key.GetPublic()))
++	require.Equal(t, false, strict.allowIdentity(secp))
++	require.Equal(t, false, strict.allowIdentity(nil))
++	require.Equal(t, true, (&Service{cfg: &Config{PQAllowClassical: true}, pqKey: key}).allowIdentity(secp))
++	require.Equal(t, true, (&Service{cfg: &Config{}}).allowIdentity(secp))
++}
+--- a/beacon-chain/p2p/service.go
++++ b/beacon-chain/p2p/service.go
+@@ -29,6 +29,7 @@
+ 	"github.com/ethereum/go-ethereum/p2p/enr"
+ 	"github.com/libp2p/go-libp2p"
+ 	pubsub "github.com/libp2p/go-libp2p-pubsub"
++	"github.com/libp2p/go-libp2p/core/crypto"
+ 	"github.com/libp2p/go-libp2p/core/host"
+ 	"github.com/libp2p/go-libp2p/core/network"
+ 	"github.com/libp2p/go-libp2p/core/peer"
+@@ -76,6 +77,7 @@
+ 	addrFilter               *multiaddr.Filters
+ 	ipLimiter                *leakybucket.Collector
+ 	privKey                  *ecdsa.PrivateKey
++	pqKey                    crypto.PrivKey // Ksarovar: ML-DSA-44 identity, or nil
+ 	metaData                 metadata.Metadata
+ 	pubsub                   *pubsub.PubSub
+ 	partialColumnBroadcaster partialdatacolumnbroadcaster.Broadcaster
+@@ -117,6 +119,10 @@
+ 	if err != nil {
+ 		return nil, errors.Wrapf(err, "failed to generate p2p private key")
+ 	}
++	pqKey, err := pqPrivKey(cfg)
++	if err != nil {
++		return nil, err
++	}
+ 
+ 	p2pMaxPeers.Set(float64(cfg.MaxPeers))
+ 	minimumPeersPerSubnet.Set(float64(flags.Get().MinimumPeersPerSubnet))
+@@ -142,6 +148,7 @@
+ 		addrFilter:            addrFilter,
+ 		ipLimiter:             ipLimiter,
+ 		privKey:               privKey,
++		pqKey:                 pqKey,
+ 		metaData:              metaData,
+ 		isPreGenesis:          true,
+ 		joinedTopics:          make(map[string]*pubsub.Topic, len(gossipTopicMappings)),
+@@ -404,6 +411,13 @@
+ 
+ // NodeID returns the local node's node ID for discovery.
+ func (s *Service) NodeID() enode.ID {
++	if s.pqKey != nil {
++		pid, err := peer.IDFromPrivateKey(s.pqKey)
++		if err != nil {
++			return enode.ID{}
++		}
++		return hashedPeerNodeID(pid)
++	}
+ 	if s.privKey == nil {
+ 		return enode.ID{}
+ 	}
+--- a/beacon-chain/p2p/utils.go
++++ b/beacon-chain/p2p/utils.go
+@@ -166,6 +166,9 @@
+ 
+ // ConvertPeerIDToNodeID converts a peer ID (libp2p) to a node ID (devp2p).
+ func ConvertPeerIDToNodeID(pid peer.ID) (enode.ID, error) {
++	if hashedPeerID(pid) {
++		return hashedPeerNodeID(pid), nil
++	}
+ 	// Retrieve the public key object of the peer under "crypto" form.
+ 	pubkeyObjCrypto, err := pid.ExtractPublicKey()
+ 	if err != nil {
+--- a/beacon-chain/sync/initial-sync/BUILD.bazel
++++ b/beacon-chain/sync/initial-sync/BUILD.bazel
+@@ -12,6 +12,7 @@
+         "blocks_queue_utils.go",
+         "fsm.go",
+         "log.go",
++        "peers_ksarovar.go",
+         "round_robin.go",
+         "service.go",
+     ],
+@@ -69,6 +70,7 @@
+         "fsm_benchmark_test.go",
+         "fsm_test.go",
+         "initial_sync_test.go",
++        "peers_ksarovar_test.go",
+         "round_robin_test.go",
+         "service_test.go",
+     ],
+--- a/beacon-chain/sync/initial-sync/peers_ksarovar.go
++++ b/beacon-chain/sync/initial-sync/peers_ksarovar.go
+@@ -0,0 +1,37 @@
++package initialsync
++
++import (
++	"github.com/OffchainLabs/prysm/v7/cmd/beacon-chain/flags"
++	"github.com/pkg/errors"
++)
++
++// Ksarovar: leave the wait for sync peers when there is nothing to sync.
++//
++// With --min-sync-peers above 0 a node waits for a peer whose chain is ahead of
++// its own. If a whole network first starts more than one epoch after genesis, no
++// such peer exists and every node would wait forever.
++
++// nobodyAheadPolls is how many polls in a row (one every
++// handshakePollingInterval, so 30 seconds) must find no peer ahead of this node.
++// It leaves time for the other peers to connect and report their chain.
++var nobodyAheadPolls = 6
++
++// errNobodyAhead reports that the node's peers have no blocks for it.
++var errNobodyAhead = errors.New("no peer is ahead of this node")
++
++// nobodyAhead reports whether enough peers have told their chain state and none
++// of them has a higher head than this node.
++func (s *Service) nobodyAhead() bool {
++	head, known := s.cfg.Chain.HeadSlot(), 0
++	for _, pid := range s.cfg.P2P.Peers().Connected() {
++		state, err := s.cfg.P2P.Peers().ChainState(pid)
++		if err != nil || state == nil {
++			continue
++		}
++		if state.HeadSlot > head {
++			return false
++		}
++		known++
++	}
++	return known > 0 && known >= flags.Get().MinimumSyncPeers
++}
+--- a/beacon-chain/sync/initial-sync/peers_ksarovar_test.go
++++ b/beacon-chain/sync/initial-sync/peers_ksarovar_test.go
+@@ -0,0 +1,90 @@
++package initialsync
++
++import (
++	"testing"
++	"testing/synctest"
++	"time"
++
++	"github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/peers"
++	testp2p "github.com/OffchainLabs/prysm/v7/beacon-chain/p2p/testing"
++	"github.com/OffchainLabs/prysm/v7/cmd/beacon-chain/flags"
++	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
++	ethpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
++	"github.com/OffchainLabs/prysm/v7/testing/require"
++	"github.com/libp2p/go-libp2p/core/network"
++	"github.com/libp2p/go-libp2p/core/peer"
++)
++
++func TestWaitForMinimumPeers_NobodyAhead(t *testing.T) {
++	const unknown = ^primitives.Slot(0)
++	const forever = -1
++	full := time.Duration(nobodyAheadPolls-1) * handshakePollingInterval
++
++	for _, tt := range []struct {
++		name     string
++		required int
++		heads    []primitives.Slot // head slots of the peers known at the start
++		late     []primitives.Slot // heads of peers that connect after 12 seconds
++		wait     time.Duration
++		err      error
++	}{
++		{name: "fresh network", required: 1, heads: []primitives.Slot{0, 0, 0}, wait: full, err: errNobodyAhead},
++		{name: "one fresh peer", required: 1, heads: []primitives.Slot{0}, wait: full, err: errNobodyAhead},
++		{name: "a peer is ahead", required: 1, heads: []primitives.Slot{0, 200}, wait: 0},
++		{name: "silent peers are not counted", required: 1, heads: []primitives.Slot{unknown, 0}, wait: full, err: errNobodyAhead},
++		{name: "only silent peers", required: 1, heads: []primitives.Slot{unknown, unknown}, wait: forever},
++		{name: "no peers", required: 1, wait: forever},
++		{name: "too few peers", required: 3, heads: []primitives.Slot{0, 0}, wait: forever},
++		{name: "a peer ahead connects late", required: 1, heads: []primitives.Slot{0}, late: []primitives.Slot{200}, wait: 15 * time.Second},
++		{name: "the count restarts", required: 2, heads: []primitives.Slot{0}, late: []primitives.Slot{0}, wait: 15*time.Second + full, err: errNobodyAhead},
++	} {
++		t.Run(tt.name, func(t *testing.T) {
++			mc, p2p, _ := initializeTestServices(t, nil, nil)
++			resetFlags := *flags.Get()
++			withPeers := resetFlags
++			withPeers.MinimumSyncPeers = tt.required
++			flags.Init(&withPeers)
++			t.Cleanup(func() { flags.Init(&resetFlags) })
++
++			next := byte(0)
++			add := func(p2p *testp2p.TestP2P, heads []primitives.Slot) {
++				for _, head := range heads {
++					next++
++					pid := peer.ID([]byte{0, 1, next})
++					p2p.Peers().Add(nil, pid, nil, network.DirOutbound)
++					p2p.Peers().SetConnectionState(pid, peers.Connected)
++					if head != unknown {
++						p2p.Peers().SetChainState(pid, &ethpb.StatusV2{HeadSlot: head})
++					}
++				}
++			}
++			add(p2p, tt.heads)
++
++			synctest.Test(t, func(t *testing.T) {
++				s := NewService(t.Context(), &Config{Chain: mc, P2P: p2p})
++				defer s.cancel()
++				start, done := time.Now(), make(chan error, 1)
++				go func() {
++					_, err := s.waitForMinimumPeers()
++					done <- err
++				}()
++				if tt.late != nil {
++					time.Sleep(12 * time.Second)
++					add(p2p, tt.late)
++				}
++				select {
++				case err := <-done:
++					require.Equal(t, true, tt.wait != forever, "wait ended")
++					require.Equal(t, tt.wait, time.Since(start))
++					if tt.err == nil {
++						require.NoError(t, err)
++					} else {
++						require.ErrorIs(t, err, tt.err)
++					}
++				case <-time.After(time.Hour):
++					require.Equal(t, time.Duration(forever), tt.wait, "still waiting after an hour")
++				}
++			})
++		})
++	}
++}
+--- a/beacon-chain/sync/initial-sync/service.go
++++ b/beacon-chain/sync/initial-sync/service.go
+@@ -207,6 +207,11 @@
+ 	}
+ 
+ 	peers, err := s.waitForMinimumPeers()
++	if errors.Is(err, errNobodyAhead) {
++		log.WithField("slot", s.cfg.Chain.HeadSlot()).Info("No peer is ahead of this node - not syncing")
++		s.markSynced()
++		return
++	}
+ 	if err != nil {
+ 		log.WithError(err).Error("Error waiting for minimum number of peers")
+ 		return
+@@ -335,6 +340,7 @@
+ 
+ func (s *Service) waitForMinimumPeers() ([]peer.ID, error) {
+ 	required := min(flags.Get().MinimumSyncPeers, params.BeaconConfig().MaxPeersToSync)
++	polls := 0
+ 	for {
+ 		if s.ctx.Err() != nil {
+ 			return nil, s.ctx.Err()
+@@ -343,6 +349,11 @@
+ 		_, peers := s.cfg.P2P.Peers().BestNonFinalized(flags.Get().MinimumSyncPeers, cp.Epoch)
+ 		if len(peers) >= required {
+ 			return peers, nil
++		}
++		if !s.nobodyAhead() {
++			polls = 0
++		} else if polls++; polls >= nobodyAheadPolls {
++			return nil, errNobodyAhead
+ 		}
+ 		log.WithFields(logrus.Fields{
+ 			"suitable": len(peers),
+--- a/cmd/beacon-chain/main.go
++++ b/cmd/beacon-chain/main.go
+@@ -114,6 +114,8 @@
+ 	cmd.P2PHostDNS,
+ 	cmd.P2PMaxPeers,
+ 	cmd.P2PPrivKey,
++	cmd.P2PPQPrivKey,
++	cmd.P2PPQAllowClassical,
+ 	cmd.P2PStaticID,
+ 	cmd.P2PAllowList,
+ 	cmd.P2PDenyList,
+--- a/cmd/beacon-chain/usage.go
++++ b/cmd/beacon-chain/usage.go
+@@ -108,6 +108,8 @@
+ 			cmd.P2PHostDNS,
+ 			cmd.P2PIP,
+ 			cmd.P2PMaxPeers,
++			cmd.P2PPQAllowClassical,
++			cmd.P2PPQPrivKey,
+ 			cmd.P2PPrivKey,
+ 			cmd.P2PQUICPort,
+ 			cmd.P2PStaticID,
+--- a/cmd/flags.go
++++ b/cmd/flags.go
+@@ -150,6 +150,20 @@
+ 		Usage: "The file containing the private key to use in communications with other peers.",
+ 		Value: "",
+ 	}
++	// P2PPQPrivKey is the file with the node's ML-DSA-44 libp2p identity (Ksarovar).
++	P2PPQPrivKey = &cli.StringFlag{
++		Name: "p2p-pq-priv-key",
++		Usage: "The file containing the hex-encoded 32-byte seed of the ML-DSA-44 key to use as the libp2p identity. " +
++			"The node then connects over QUIC only, to peers that have an ML-DSA-44 identity too. " +
++			"Needs --no-discovery; cannot be used with --disable-quic.",
++		Value: "",
++	}
++	// P2PPQAllowClassical also accepts classical peers (Ksarovar).
++	P2PPQAllowClassical = &cli.BoolFlag{
++		Name:  "p2p-pq-allow-classical",
++		Usage: "With --p2p-pq-priv-key, also connects to peers without an ML-DSA-44 identity, and over TCP. Only for upgrading a network.",
++		Value: false,
++	}
+ 	P2PStaticID = &cli.BoolFlag{
+ 		Name:  "p2p-static-id",
+ 		Usage: "Enables the peer id of the node to be fixed by saving the generated network key to the default key path.",
+--- a/go.mod
++++ b/go.mod
+@@ -1,6 +1,6 @@
+ module github.com/OffchainLabs/prysm/v7
+ 
+-go 1.26.10
++go 1.27
+ 
+ require (
+ 	github.com/OffchainLabs/go-bitfield v0.0.0-20260504143531-5cbb6d0f5f2e
+@@ -318,3 +318,8 @@
+ 	go.uber.org/mock/mockgen
+ 	gotest.tools/gotestsum
+ )
++
++// Ksarovar: see patches/prysm/README.md
++replace github.com/libp2p/go-libp2p => ../go-libp2p
++
++replace github.com/OffchainLabs/hashtree => ../hashtree

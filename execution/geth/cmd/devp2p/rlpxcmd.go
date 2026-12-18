@@ -24,6 +24,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/cmd/devp2p/internal/ethtest"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/crypto/pqsig"
 	"github.com/ethereum/go-ethereum/p2p"
 	"github.com/ethereum/go-ethereum/p2p/enode"
 	"github.com/ethereum/go-ethereum/p2p/rlpx"
@@ -128,9 +129,17 @@ func rlpxPing(ctx *cli.Context) error {
 	}
 	conn := rlpx.NewConn(fd, n.Pubkey())
 	ourKey, _ := crypto.GenerateKey()
+	ourPQKey, err := pqsig.GenerateKey() // Ksarovar: nodes refuse a peer without one
+	if err != nil {
+		return err
+	}
+	conn.SetIdentity(ourPQKey, true)
 	_, err = conn.Handshake(ourKey)
 	if err != nil {
 		return err
+	}
+	if pqid, ok := conn.PeerIdentity(); ok {
+		fmt.Println("post-quantum node ID:", pqid)
 	}
 	code, data, _, err := conn.Read()
 	if err != nil {

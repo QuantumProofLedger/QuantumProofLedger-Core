@@ -38,6 +38,7 @@ import (
 	"github.com/ethereum/go-ethereum/p2p/enode"
 	"github.com/ethereum/go-ethereum/p2p/enr"
 	"github.com/ethereum/go-ethereum/p2p/netutil"
+	"github.com/ethereum/go-ethereum/p2p/pqnode"
 	"github.com/ethereum/go-ethereum/p2p/quic"
 )
 
@@ -101,6 +102,7 @@ type Server struct {
 	discv5    *discover.UDPv5
 	discmix   *enode.FairMix
 	dialsched *dialScheduler
+	pins      identityPins // Ksarovar: post-quantum identities of configured peers
 
 	// This is read by the NAT port mapping loop.
 	portMappingRegister chan *portMapping
@@ -248,6 +250,8 @@ func (srv *Server) PeerCount() int {
 // the server will connect to the node. If the connection fails for any reason, the server
 // will attempt to reconnect the peer.
 func (srv *Server) AddPeer(node *enode.Node) {
+	srv.pins.pinStatic(node)
+	srv.enforcePins(node.ID())
 	srv.dialsched.addStatic(node)
 }
 
@@ -264,6 +268,7 @@ func (srv *Server) RemovePeer(node *enode.Node) {
 	// Disconnect the peer on the main loop.
 	srv.doPeerOp(func(peers map[enode.ID]*Peer) {
 		srv.dialsched.removeStatic(node)
+		srv.pins.unpinStatic(node.ID())
 		if peer := peers[node.ID()]; peer != nil {
 			ch = make(chan *PeerEvent, 1)
 			sub = srv.peerFeed.Subscribe(ch)
@@ -284,6 +289,8 @@ func (srv *Server) RemovePeer(node *enode.Node) {
 // AddTrustedPeer adds the given node to a reserved trusted list which allows the
 // node to always connect, even if the slot are full.
 func (srv *Server) AddTrustedPeer(node *enode.Node) {
+	srv.pins.pinTrusted(node)
+	srv.enforcePins(node.ID())
 	select {
 	case srv.addtrusted <- node:
 	case <-srv.quit:
@@ -292,6 +299,7 @@ func (srv *Server) AddTrustedPeer(node *enode.Node) {
 
 // RemoveTrustedPeer removes the given node from the trusted peer set.
 func (srv *Server) RemoveTrustedPeer(node *enode.Node) {
+	srv.pins.unpinTrusted(node.ID())
 	select {
 	case srv.removetrusted <- node:
 	case <-srv.quit:
@@ -373,11 +381,16 @@ func (srv *Server) Start() (err error) {
 	if srv.PrivateKey == nil {
 		return errors.New("Server.PrivateKey must be set to a non-nil key")
 	}
+	if err := srv.setupIdentity(); err != nil {
+		return err
+	}
 	if srv.newTransport == nil {
 		allowClassical := srv.AllowClassicalHandshake
+		pqKey, allowClassicalID := srv.PQPrivateKey, srv.AllowClassicalIdentity
 		srv.newTransport = func(fd net.Conn, dialDest *ecdsa.PublicKey) transport {
 			t := newRLPX(fd, dialDest).(*rlpxTransport)
 			t.conn.SetAllowClassical(allowClassical)
+			t.conn.SetIdentity(pqKey, allowClassicalID)
 			return t
 		}
 	}
@@ -428,6 +441,7 @@ func (srv *Server) setupLocalNode() error {
 	srv.nodedb = db
 	srv.localnode = enode.NewLocalNode(db, srv.PrivateKey)
 	srv.localnode.SetFallbackIP(net.IP{127, 0, 0, 1})
+	srv.localnode.Set(pqnode.KeyID(srv.PQPrivateKey)) // Ksarovar: post-quantum identity
 	// TODO: check conflicts
 	for _, p := range srv.Protocols {
 		for _, e := range p.Attributes {
@@ -831,6 +845,10 @@ func connIP(c *conn) netip.Addr {
 }
 
 func (srv *Server) postHandshakeChecks(peers map[enode.ID]*Peer, inboundCount, browserCount int, browserIPs map[netip.Addr]int, c *conn) error {
+	// Ksarovar: a known node must prove its post-quantum identity.
+	if err := srv.checkIdentity(c); err != nil {
+		return err
+	}
 	// Browsers are limited by a separate MaxBrowserPeers budget and do not count
 	// against MaxPeers or MaxInboundConns.
 	switch {

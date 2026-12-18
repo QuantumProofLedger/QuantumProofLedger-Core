@@ -459,9 +459,12 @@ func (s *Ethereum) Protocols() []p2p.Protocol {
 	if s.config.SnapshotCache > 0 {
 		// SNAP/2 drops the trie node requests SNAP/1 healing needs, and peers
 		// negotiate the highest shared version, so a node syncing via SNAP/1
-		// must not advertise it. Every other node serves both versions.
-		dl := s.handler.downloader
-		advertiseV2 := dl.SnapSyncVersion() == snap.SNAP2 || dl.ConfigSyncMode() != ethconfig.SnapSync
+		// must not advertise it.
+		//
+		// Ksarovar: upstream also advertises SNAP/2 on a node in full sync. Such
+		// a node falls back to snap sync when it is more than about 128 blocks
+		// behind, and then every SNAP/2 peer disconnects it for good.
+		advertiseV2 := s.handler.downloader.SnapSyncVersion() == snap.SNAP2
 		protos = append(protos, snap.MakeProtocols((*snapHandler)(s.handler), advertiseV2)...)
 	}
 	protos = append(protos, webtx.NewProtocol(s.handler.txpool))

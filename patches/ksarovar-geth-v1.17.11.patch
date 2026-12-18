@@ -1,3 +1,55 @@
+diff -ruN a/cmd/devp2p/internal/ethtest/conn.go b/cmd/devp2p/internal/ethtest/conn.go
+--- a/cmd/devp2p/internal/ethtest/conn.go	2026-12-03 09:41:42
++++ b/cmd/devp2p/internal/ethtest/conn.go	2026-12-16 20:09:38
+@@ -27,6 +27,7 @@
+ 	"github.com/davecgh/go-spew/spew"
+ 	"github.com/ethereum/go-ethereum/core/types"
+ 	"github.com/ethereum/go-ethereum/crypto"
++	"github.com/ethereum/go-ethereum/crypto/pqsig"
+ 	"github.com/ethereum/go-ethereum/eth/protocols/eth"
+ 	"github.com/ethereum/go-ethereum/eth/protocols/snap"
+ 	"github.com/ethereum/go-ethereum/p2p"
+@@ -61,6 +62,11 @@
+ 	}
+ 	conn := Conn{Conn: rlpx.NewConn(fd, s.Dest.Pubkey())}
+ 	conn.ourKey = key
++	pqKey, err := pqsig.GenerateKey() // Ksarovar: nodes refuse a peer without one
++	if err != nil {
++		return nil, err
++	}
++	conn.SetIdentity(pqKey, true)
+ 	_, err = conn.Handshake(conn.ourKey)
+ 	if err != nil {
+ 		conn.Close()
+diff -ruN a/cmd/devp2p/rlpxcmd.go b/cmd/devp2p/rlpxcmd.go
+--- a/cmd/devp2p/rlpxcmd.go	2026-12-03 09:41:42
++++ b/cmd/devp2p/rlpxcmd.go	2026-12-16 20:09:38
+@@ -24,6 +24,7 @@
+ 
+ 	"github.com/ethereum/go-ethereum/cmd/devp2p/internal/ethtest"
+ 	"github.com/ethereum/go-ethereum/crypto"
++	"github.com/ethereum/go-ethereum/crypto/pqsig"
+ 	"github.com/ethereum/go-ethereum/p2p"
+ 	"github.com/ethereum/go-ethereum/p2p/enode"
+ 	"github.com/ethereum/go-ethereum/p2p/rlpx"
+@@ -128,9 +129,17 @@
+ 	}
+ 	conn := rlpx.NewConn(fd, n.Pubkey())
+ 	ourKey, _ := crypto.GenerateKey()
++	ourPQKey, err := pqsig.GenerateKey() // Ksarovar: nodes refuse a peer without one
++	if err != nil {
++		return err
++	}
++	conn.SetIdentity(ourPQKey, true)
+ 	_, err = conn.Handshake(ourKey)
+ 	if err != nil {
+ 		return err
++	}
++	if pqid, ok := conn.PeerIdentity(); ok {
++		fmt.Println("post-quantum node ID:", pqid)
+ 	}
+ 	code, data, _, err := conn.Read()
+ 	if err != nil {
 diff -ruN a/cmd/geth/chaincmd.go b/cmd/geth/chaincmd.go
 --- a/cmd/geth/chaincmd.go	2026-12-03 09:41:42
 +++ b/cmd/geth/chaincmd.go	2026-12-07 19:40:29
@@ -84,7 +136,7 @@ diff -ruN a/cmd/geth/genesis_test.go b/cmd/geth/genesis_test.go
  		if err := testfunc(t, tt); err != nil {
 diff -ruN a/cmd/geth/main.go b/cmd/geth/main.go
 --- a/cmd/geth/main.go	2026-12-03 09:41:42
-+++ b/cmd/geth/main.go	2026-12-12 15:21:19
++++ b/cmd/geth/main.go	2026-12-16 20:09:29
 @@ -31,6 +31,7 @@
  	"github.com/ethereum/go-ethereum/internal/flags"
  	"github.com/ethereum/go-ethereum/log"
@@ -102,14 +154,21 @@ diff -ruN a/cmd/geth/main.go b/cmd/geth/main.go
  )
  
  var (
-@@ -120,6 +121,7 @@
+@@ -120,11 +121,14 @@
  		utils.MinerPendingFeeRecipientFlag,
  		utils.NATFlag,
  		utils.NoDiscoverFlag,
 +		utils.RLPxAllowClassicalFlag,
++		utils.RLPxAllowClassicalIDFlag,
  		utils.DiscoveryV4Flag,
  		utils.DiscoveryV5Flag,
  		utils.NetrestrictFlag,
+ 		utils.NodeKeyFileFlag,
+ 		utils.NodeKeyHexFlag,
++		utils.PQNodeKeyFileFlag,
+ 		utils.DNSDiscoveryFlag,
+ 		utils.DeveloperFlag,
+ 		utils.DeveloperGasLimitFlag,
 diff -ruN a/cmd/geth/misccmd.go b/cmd/geth/misccmd.go
 --- a/cmd/geth/misccmd.go	2026-12-03 09:41:42
 +++ b/cmd/geth/misccmd.go	2026-12-07 19:40:29
@@ -134,8 +193,28 @@ diff -ruN a/cmd/geth/misccmd.go b/cmd/geth/misccmd.go
  	}
 diff -ruN a/cmd/utils/flags.go b/cmd/utils/flags.go
 --- a/cmd/utils/flags.go	2026-12-03 09:41:42
-+++ b/cmd/utils/flags.go	2026-12-12 15:21:19
-@@ -930,6 +930,11 @@
++++ b/cmd/utils/flags.go	2026-12-16 20:09:29
+@@ -71,6 +71,7 @@
+ 	"github.com/ethereum/go-ethereum/p2p/enode"
+ 	"github.com/ethereum/go-ethereum/p2p/nat"
+ 	"github.com/ethereum/go-ethereum/p2p/netutil"
++	"github.com/ethereum/go-ethereum/p2p/pqnode"
+ 	"github.com/ethereum/go-ethereum/params"
+ 	"github.com/ethereum/go-ethereum/rpc"
+ 	"github.com/ethereum/go-ethereum/triedb"
+@@ -919,6 +920,11 @@
+ 		Usage:    "P2P node key as hex (for testing)",
+ 		Category: flags.NetworkingCategory,
+ 	}
++	PQNodeKeyFileFlag = &cli.StringFlag{
++		Name:     "nodekeypq",
++		Usage:    "P2P ML-DSA-44 node key file (32-byte seed as hex): the node's post-quantum identity",
++		Category: flags.NetworkingCategory,
++	}
+ 	NATFlag = &cli.StringFlag{
+ 		Name:     "nat",
+ 		Usage:    "NAT port mapping mechanism (any|none|upnp|pmp|pmp:<IP>|extip:<IP>|stun:<IP:PORT>)",
+@@ -930,6 +936,16 @@
  		Usage:    "Disables the peer discovery mechanism (manual peer addition)",
  		Category: flags.NetworkingCategory,
  	}
@@ -144,10 +223,28 @@ diff -ruN a/cmd/utils/flags.go b/cmd/utils/flags.go
 +		Usage:    "Accept peers that do not complete the hybrid post-quantum (ML-KEM-768) handshake; use only during a rolling upgrade",
 +		Category: flags.NetworkingCategory,
 +	}
++	RLPxAllowClassicalIDFlag = &cli.BoolFlag{
++		Name:     "rlpx.allowclassicalid",
++		Usage:    "Accept peers that do not prove a post-quantum (ML-DSA-44) node identity; use only during a rolling upgrade",
++		Category: flags.NetworkingCategory,
++	}
  	DiscoveryV4Flag = &cli.BoolFlag{
  		Name:     "discovery.v4",
  		Aliases:  []string{"discv4"},
-@@ -1261,9 +1266,9 @@
+@@ -1245,6 +1261,12 @@
+ 		}
+ 		cfg.PrivateKey = key
+ 	}
++	// Ksarovar: post-quantum node identity.
++	if file := ctx.String(PQNodeKeyFileFlag.Name); file != "" {
++		if cfg.PQPrivateKey, err = pqnode.LoadKey(file); err != nil {
++			Fatalf("Option %q: %v", PQNodeKeyFileFlag.Name, err)
++		}
++	}
+ }
+ 
+ // setNodeUserIdent creates the user identifier from CLI flags.
+@@ -1261,9 +1283,9 @@
  // 1. --bootnodes flag
  // 2. Config file
  // 3. Network preset flags (e.g. --sepolia)
@@ -159,7 +256,7 @@ diff -ruN a/cmd/utils/flags.go b/cmd/utils/flags.go
  	if ctx.IsSet(BootnodesFlag.Name) {
  		urls = SplitAndTrim(ctx.String(BootnodesFlag.Name))
  	} else {
-@@ -1271,6 +1276,8 @@
+@@ -1271,6 +1293,8 @@
  			return // Already set by config file, don't apply defaults.
  		}
  		switch {
@@ -168,7 +265,7 @@ diff -ruN a/cmd/utils/flags.go b/cmd/utils/flags.go
  		case ctx.Bool(SepoliaFlag.Name):
  			urls = params.SepoliaBootnodes
  		case ctx.Bool(HoodiFlag.Name):
-@@ -1298,7 +1305,12 @@
+@@ -1298,7 +1322,12 @@
  // setBootstrapNodesV5 creates a list of bootstrap nodes from the command line
  // flags, reverting to pre-configured ones if none have been specified.
  func setBootstrapNodesV5(ctx *cli.Context, cfg *p2p.Config) {
@@ -182,13 +279,16 @@ diff -ruN a/cmd/utils/flags.go b/cmd/utils/flags.go
  	switch {
  	case ctx.IsSet(BootnodesFlag.Name):
  		urls = SplitAndTrim(ctx.String(BootnodesFlag.Name))
-@@ -1527,6 +1539,9 @@
+@@ -1527,6 +1556,12 @@
  	}
  	if ctx.IsSet(NoDiscoverFlag.Name) {
  		cfg.NoDiscovery = ctx.Bool(NoDiscoverFlag.Name)
 +	}
 +	if ctx.IsSet(RLPxAllowClassicalFlag.Name) {
 +		cfg.AllowClassicalHandshake = ctx.Bool(RLPxAllowClassicalFlag.Name)
++	}
++	if ctx.IsSet(RLPxAllowClassicalIDFlag.Name) {
++		cfg.AllowClassicalIdentity = ctx.Bool(RLPxAllowClassicalIDFlag.Name)
  	}
  
  	flags.CheckExclusive(ctx, DiscoveryV4Flag, NoDiscoverFlag)
@@ -2415,6 +2515,25 @@ diff -ruN a/crypto/pqsig/pqsig_test.go b/crypto/pqsig/pqsig_test.go
 +		}
 +	}
 +}
+diff -ruN a/eth/backend.go b/eth/backend.go
+--- a/eth/backend.go	2026-12-03 09:41:42
++++ b/eth/backend.go	2026-12-16 22:43:10
+@@ -459,9 +459,12 @@
+ 	if s.config.SnapshotCache > 0 {
+ 		// SNAP/2 drops the trie node requests SNAP/1 healing needs, and peers
+ 		// negotiate the highest shared version, so a node syncing via SNAP/1
+-		// must not advertise it. Every other node serves both versions.
+-		dl := s.handler.downloader
+-		advertiseV2 := dl.SnapSyncVersion() == snap.SNAP2 || dl.ConfigSyncMode() != ethconfig.SnapSync
++		// must not advertise it.
++		//
++		// Ksarovar: upstream also advertises SNAP/2 on a node in full sync. Such
++		// a node falls back to snap sync when it is more than about 128 blocks
++		// behind, and then every SNAP/2 peer disconnects it for good.
++		advertiseV2 := s.handler.downloader.SnapSyncVersion() == snap.SNAP2
+ 		protos = append(protos, snap.MakeProtocols((*snapHandler)(s.handler), advertiseV2)...)
+ 	}
+ 	protos = append(protos, webtx.NewProtocol(s.handler.txpool))
 diff -ruN a/eth/gasestimator/gasestimator.go b/eth/gasestimator/gasestimator.go
 --- a/eth/gasestimator/gasestimator.go	2026-12-03 09:41:42
 +++ b/eth/gasestimator/gasestimator.go	2026-12-07 19:40:29
@@ -2495,6 +2614,87 @@ diff -ruN a/eth/gasestimator/gasestimator_ksarovar_test.go b/eth/gasestimator/ga
 +		}
 +		if got != tc.want {
 +			t.Errorf("%s: estimate %d, want %d", tc.name, got, tc.want)
++		}
++	}
++}
+diff -ruN a/eth/snapversion_ksarovar_test.go b/eth/snapversion_ksarovar_test.go
+--- a/eth/snapversion_ksarovar_test.go	1970-01-01 05:30:00
++++ b/eth/snapversion_ksarovar_test.go	2026-12-16 22:43:01
+@@ -0,0 +1,77 @@
++// Copyright 2026 The Ksarovar Authors
++// This file is part of the go-ethereum library.
++//
++// The go-ethereum library is free software: you can redistribute it and/or modify
++// it under the terms of the GNU Lesser General Public License as published by
++// the Free Software Foundation, either version 3 of the License, or
++// (at your option) any later version.
++//
++// The go-ethereum library is distributed in the hope that it will be useful,
++// but WITHOUT ANY WARRANTY; without even the implied warranty of
++// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
++// GNU Lesser General Public License for more details.
++//
++// You should have received a copy of the GNU Lesser General Public License
++// along with the go-ethereum library. If not, see <http://www.gnu.org/licenses/>.
++
++// Ksarovar Phase 2b: post-quantum identities of peers.
++//
++// Every RLPx connection proves the ML-DSA-44 identity of both nodes (package
++// p2p/rlpx). A proof alone only says that the peer owns some identity. To stop
++// an attacker who can break secp256k1 from connecting as a known node, the
++// server also has to know which identity belongs to that node. It takes this
++// from the enode URL (?pqid=) or node record of static and trusted peers and
++// pins it: a connection in either direction that claims such a node's ID is
++// refused unless it proves the pinned identity.
++//
++// The pin is kept apart from the node objects on purpose. Discovery may replace
++// a static node's record with a newer one, and records are signed with
++// secp256k1 only, so a record must never change a pin.
++
++package eth
++
++import (
++	"math/big"
++	"testing"
++
++	"github.com/ethereum/go-ethereum/core"
++	"github.com/ethereum/go-ethereum/eth/ethconfig"
++	"github.com/ethereum/go-ethereum/eth/protocols/snap"
++	"github.com/ethereum/go-ethereum/node"
++	"github.com/ethereum/go-ethereum/params"
++)
++
++// TestSnapVersionWithoutAmsterdam checks that a node whose chain has no Amsterdam
++// fork offers snap/1 only, whatever its sync mode. A node in full sync falls back
++// to snap sync when it is far behind, and it can only do that over snap/1.
++func TestSnapVersionWithoutAmsterdam(t *testing.T) {
++	for _, mode := range []ethconfig.SyncMode{ethconfig.FullSync, ethconfig.SnapSync} {
++		stack, err := node.New(&node.Config{})
++		if err != nil {
++			t.Fatal(err)
++		}
++		defer stack.Close()
++
++		genesis := &core.Genesis{Config: params.MergedTestChainConfig, Difficulty: new(big.Int)}
++		if genesis.Config.AmsterdamTime != nil {
++			config := *genesis.Config
++			config.AmsterdamTime = nil
++			genesis.Config = &config
++		}
++		cfg := ethconfig.Defaults
++		cfg.Genesis, cfg.SyncMode = genesis, mode
++		backend, err := New(stack, &cfg)
++		if err != nil {
++			t.Fatal(err)
++		}
++		var versions []uint
++		for _, proto := range backend.Protocols() {
++			if proto.Name == snap.ProtocolName {
++				versions = append(versions, proto.Version)
++			}
++		}
++		if len(versions) != 1 || versions[0] != snap.SNAP1 {
++			t.Errorf("%v sync: offered snap versions %v, want only %d", mode, versions, snap.SNAP1)
 +		}
 +	}
 +}
@@ -2652,6 +2852,79 @@ diff -ruN a/internal/version/ksarovar.go b/internal/version/ksarovar.go
 +	}
 +	return vsn
 +}
+diff -ruN a/node/config.go b/node/config.go
+--- a/node/config.go	2026-12-03 09:41:42
++++ b/node/config.go	2026-12-16 20:09:38
+@@ -18,6 +18,7 @@
+ 
+ import (
+ 	"crypto/ecdsa"
++	"errors"
+ 	"fmt"
+ 	"net"
+ 	"os"
+@@ -27,12 +28,15 @@
+ 
+ 	"github.com/ethereum/go-ethereum/common"
+ 	"github.com/ethereum/go-ethereum/crypto"
++	"github.com/ethereum/go-ethereum/crypto/pqsig"
+ 	"github.com/ethereum/go-ethereum/log"
+ 	"github.com/ethereum/go-ethereum/p2p"
++	"github.com/ethereum/go-ethereum/p2p/pqnode"
+ 	"github.com/ethereum/go-ethereum/rpc"
+ )
+ 
+ const (
++	datadirPQPrivateKey    = "nodekey-mldsa44"    // Path within the datadir to the node's ML-DSA-44 key (Ksarovar)
+ 	datadirPrivateKey      = "nodekey"            // Path within the datadir to the node's private key
+ 	datadirJWTKey          = "jwtsecret"          // Path within the datadir to the node's jwt secret
+ 	datadirDefaultKeyStore = "keystore"           // Path within the datadir to the keystore
+@@ -418,6 +422,45 @@
+ 	keyfile = filepath.Join(instanceDir, datadirPrivateKey)
+ 	if err := crypto.SaveECDSA(keyfile, key); err != nil {
+ 		log.Error(fmt.Sprintf("Failed to persist node key: %v", err))
++	}
++	return key
++}
++
++// PQNodeKey retrieves the node's ML-DSA-44 key, its post-quantum identity
++// (Ksarovar Phase 2b): first any manually set key, then the one in the data
++// folder. If there is none, a new one is generated and stored.
++func (c *Config) PQNodeKey() *pqsig.PrivateKey {
++	if c.P2P.PQPrivateKey != nil {
++		return c.P2P.PQPrivateKey
++	}
++	generate := func() *pqsig.PrivateKey {
++		key, err := pqsig.GenerateKey()
++		if err != nil {
++			log.Crit(fmt.Sprintf("Failed to generate post-quantum node key: %v", err))
++		}
++		return key
++	}
++	// Generate ephemeral key if no datadir is being used.
++	if c.DataDir == "" {
++		return generate()
++	}
++	keyfile := filepath.Join(c.DataDir, c.name(), datadirPQPrivateKey)
++	key, err := pqnode.LoadKey(keyfile)
++	if err == nil {
++		return key
++	}
++	// Unlike NodeKey, never replace a damaged or unreadable key: other nodes pin
++	// this identity and would refuse a new one.
++	if !errors.Is(err, os.ErrNotExist) {
++		log.Crit("Failed to load the post-quantum node key", "file", keyfile, "err", err)
++	}
++	key = generate()
++	if err := os.MkdirAll(filepath.Dir(keyfile), 0700); err != nil {
++		log.Error(fmt.Sprintf("Failed to persist post-quantum node key: %v", err))
++		return key
++	}
++	if err := pqnode.SaveKey(keyfile, key); err != nil {
++		log.Error(fmt.Sprintf("Failed to persist post-quantum node key: %v", err))
+ 	}
+ 	return key
+ }
 diff -ruN a/node/defaults.go b/node/defaults.go
 --- a/node/defaults.go	2026-12-03 09:41:42
 +++ b/node/defaults.go	2026-12-07 19:40:29
@@ -2679,25 +2952,142 @@ diff -ruN a/node/defaults.go b/node/defaults.go
  		}
  	}
  	// As we cannot guess a stable location, return empty and handle later
+diff -ruN a/node/node.go b/node/node.go
+--- a/node/node.go	2026-12-03 09:41:42
++++ b/node/node.go	2026-12-16 20:09:29
+@@ -131,6 +131,7 @@
+ 
+ 	// Initialize the p2p server. This creates the node key and discovery databases.
+ 	node.server.Config.PrivateKey = node.config.NodeKey()
++	node.server.Config.PQPrivateKey = node.config.PQNodeKey()
+ 	node.server.Config.Name = node.config.NodeName()
+ 	node.server.Config.Logger = node.log
+ 	node.config.checkLegacyFiles()
+diff -ruN a/node/pqnodekey_ksarovar_test.go b/node/pqnodekey_ksarovar_test.go
+--- a/node/pqnodekey_ksarovar_test.go	1970-01-01 05:30:00
++++ b/node/pqnodekey_ksarovar_test.go	2026-12-16 20:13:08
+@@ -0,0 +1,68 @@
++// Copyright 2026 The Ksarovar Authors
++// This file is part of the go-ethereum library.
++//
++// The go-ethereum library is free software: you can redistribute it and/or modify
++// it under the terms of the GNU Lesser General Public License as published by
++// the Free Software Foundation, either version 3 of the License, or
++// (at your option) any later version.
++//
++// The go-ethereum library is distributed in the hope that it will be useful,
++// but WITHOUT ANY WARRANTY; without even the implied warranty of
++// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
++// GNU Lesser General Public License for more details.
++//
++// You should have received a copy of the GNU Lesser General Public License
++// along with the go-ethereum library. If not, see <http://www.gnu.org/licenses/>.
++
++package node
++
++import (
++	"os"
++	"path/filepath"
++	"testing"
++
++	"github.com/ethereum/go-ethereum/crypto/pqsig"
++	"github.com/ethereum/go-ethereum/p2p"
++	"github.com/ethereum/go-ethereum/p2p/pqnode"
++)
++
++func TestPQNodeKeyPersistency(t *testing.T) {
++	dir := t.TempDir()
++	keyfile := filepath.Join(dir, "unit-test", datadirPQPrivateKey)
++
++	// A configured key is used and not stored.
++	key, err := pqsig.GenerateKey()
++	if err != nil {
++		t.Fatal(err)
++	}
++	config := &Config{Name: "unit-test", DataDir: dir, P2P: p2p.Config{PQPrivateKey: key}}
++	if config.PQNodeKey() != key {
++		t.Fatal("configured key not used")
++	}
++	if _, err := os.Stat(keyfile); err == nil {
++		t.Fatal("configured key was stored in the data directory")
++	}
++	// Without one, a key is generated once and reused.
++	config = &Config{Name: "unit-test", DataDir: dir}
++	first := pqnode.KeyID(config.PQNodeKey())
++	if _, err := os.Stat(keyfile); err != nil {
++		t.Fatalf("key was not stored: %v", err)
++	}
++	if second := pqnode.KeyID((&Config{Name: "unit-test", DataDir: dir}).PQNodeKey()); second != first {
++		t.Fatal("identity changed after a restart")
++	}
++	// Without a data directory the key is temporary.
++	config = &Config{Name: "unit-test"}
++	if pqnode.KeyID(config.PQNodeKey()) == pqnode.KeyID(config.PQNodeKey()) {
++		t.Fatal("ephemeral keys are equal")
++	}
++	// New passes the key to the p2p server.
++	n, err := New(&Config{Name: "unit-test", DataDir: dir})
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer n.Close()
++	if pqnode.KeyID(n.Server().PQPrivateKey) != first {
++		t.Fatal("p2p server does not use the node's key")
++	}
++}
 diff -ruN a/p2p/config.go b/p2p/config.go
 --- a/p2p/config.go	2026-12-03 09:41:42
-+++ b/p2p/config.go	2026-12-12 15:21:19
-@@ -52,6 +52,11 @@
++++ b/p2p/config.go	2026-12-16 20:09:29
+@@ -22,6 +22,7 @@
+ 	"fmt"
+ 
+ 	"github.com/ethereum/go-ethereum/common/mclock"
++	"github.com/ethereum/go-ethereum/crypto/pqsig"
+ 	"github.com/ethereum/go-ethereum/log"
+ 	"github.com/ethereum/go-ethereum/p2p/enode"
+ 	"github.com/ethereum/go-ethereum/p2p/nat"
+@@ -35,6 +36,11 @@
+ 	// This field must be set to a valid secp256k1 private key.
+ 	PrivateKey *ecdsa.PrivateKey `toml:"-"`
+ 
++	// PQPrivateKey is the node's ML-DSA-44 key, its post-quantum identity
++	// (Ksarovar Phase 2b, see package pqnode). If nil, the server generates a
++	// temporary one.
++	PQPrivateKey *pqsig.PrivateKey `toml:"-"`
++
+ 	// MaxPeers is the maximum number of peers that can be connected.
+ 	MaxPeers int
+ 
+@@ -51,6 +57,17 @@
+ 	// NoDiscovery can be used to disable the peer discovery mechanism.
  	// Disabling is useful for protocol debugging (manual topology).
  	NoDiscovery bool
- 
++
 +	// AllowClassicalHandshake accepts peers that do not complete the Ksarovar
 +	// hybrid post-quantum (secp256k1 + ML-KEM-768) RLPx handshake. Leave it
 +	// off except during a rolling upgrade.
 +	AllowClassicalHandshake bool `toml:",omitempty"`
 +
++	// AllowClassicalIdentity accepts peers that complete the hybrid handshake
++	// but do not prove a post-quantum (ML-DSA-44) node identity, i.e. Phase 2a
++	// nodes. Leave it off except during a rolling upgrade. Peers whose identity
++	// is pinned must prove it regardless.
++	AllowClassicalIdentity bool `toml:",omitempty"`
+ 
  	// DiscoveryV4 specifies whether V4 discovery should be started.
  	DiscoveryV4 bool `toml:",omitempty"`
- 
 diff -ruN a/p2p/config_toml.go b/p2p/config_toml.go
 --- a/p2p/config_toml.go	2026-12-03 09:41:42
-+++ b/p2p/config_toml.go	2026-12-12 15:22:05
-@@ -16,31 +16,32 @@
++++ b/p2p/config_toml.go	2026-12-16 20:09:45
+@@ -5,6 +5,7 @@
+ import (
+ 	"crypto/ecdsa"
+ 
++	"github.com/ethereum/go-ethereum/crypto/pqsig"
+ 	"github.com/ethereum/go-ethereum/log"
+ 	"github.com/ethereum/go-ethereum/p2p/enode"
+ 	"github.com/ethereum/go-ethereum/p2p/nat"
+@@ -16,38 +17,44 @@
  // MarshalTOML marshals as TOML.
  func (c Config) MarshalTOML() (interface{}, error) {
  	type Config struct {
@@ -2727,11 +3117,13 @@ diff -ruN a/p2p/config_toml.go b/p2p/config_toml.go
 -		EnableMsgEvents      bool
 -		Logger               log.Logger `toml:"-"`
 +		PrivateKey              *ecdsa.PrivateKey `toml:"-"`
++		PQPrivateKey            *pqsig.PrivateKey `toml:"-"`
 +		MaxPeers                int
 +		MaxPendingPeers         int `toml:",omitempty"`
 +		DialRatio               int `toml:",omitempty"`
 +		NoDiscovery             bool
 +		AllowClassicalHandshake bool   `toml:",omitempty"`
++		AllowClassicalIdentity  bool   `toml:",omitempty"`
 +		DiscoveryV4             bool   `toml:",omitempty"`
 +		DiscoveryV5             bool   `toml:",omitempty"`
 +		Name                    string `toml:"-"`
@@ -2755,15 +3147,17 @@ diff -ruN a/p2p/config_toml.go b/p2p/config_toml.go
  	}
  	var enc Config
  	enc.PrivateKey = c.PrivateKey
-@@ -48,6 +49,7 @@
++	enc.PQPrivateKey = c.PQPrivateKey
+ 	enc.MaxPeers = c.MaxPeers
  	enc.MaxPendingPeers = c.MaxPendingPeers
  	enc.DialRatio = c.DialRatio
  	enc.NoDiscovery = c.NoDiscovery
 +	enc.AllowClassicalHandshake = c.AllowClassicalHandshake
++	enc.AllowClassicalIdentity = c.AllowClassicalIdentity
  	enc.DiscoveryV4 = c.DiscoveryV4
  	enc.DiscoveryV5 = c.DiscoveryV5
  	enc.Name = c.Name
-@@ -74,31 +76,32 @@
+@@ -74,31 +81,34 @@
  // UnmarshalTOML unmarshals from TOML.
  func (c *Config) UnmarshalTOML(unmarshal func(interface{}) error) error {
  	type Config struct {
@@ -2793,11 +3187,13 @@ diff -ruN a/p2p/config_toml.go b/p2p/config_toml.go
 -		EnableMsgEvents      *bool
 -		Logger               log.Logger `toml:"-"`
 +		PrivateKey              *ecdsa.PrivateKey `toml:"-"`
++		PQPrivateKey            *pqsig.PrivateKey `toml:"-"`
 +		MaxPeers                *int
 +		MaxPendingPeers         *int `toml:",omitempty"`
 +		DialRatio               *int `toml:",omitempty"`
 +		NoDiscovery             *bool
 +		AllowClassicalHandshake *bool   `toml:",omitempty"`
++		AllowClassicalIdentity  *bool   `toml:",omitempty"`
 +		DiscoveryV4             *bool   `toml:",omitempty"`
 +		DiscoveryV5             *bool   `toml:",omitempty"`
 +		Name                    *string `toml:"-"`
@@ -2821,41 +3217,1883 @@ diff -ruN a/p2p/config_toml.go b/p2p/config_toml.go
  	}
  	var dec Config
  	if err := unmarshal(&dec); err != nil {
-@@ -118,6 +121,9 @@
+@@ -107,6 +117,9 @@
+ 	if dec.PrivateKey != nil {
+ 		c.PrivateKey = dec.PrivateKey
+ 	}
++	if dec.PQPrivateKey != nil {
++		c.PQPrivateKey = dec.PQPrivateKey
++	}
+ 	if dec.MaxPeers != nil {
+ 		c.MaxPeers = *dec.MaxPeers
+ 	}
+@@ -118,6 +131,12 @@
  	}
  	if dec.NoDiscovery != nil {
  		c.NoDiscovery = *dec.NoDiscovery
 +	}
 +	if dec.AllowClassicalHandshake != nil {
 +		c.AllowClassicalHandshake = *dec.AllowClassicalHandshake
++	}
++	if dec.AllowClassicalIdentity != nil {
++		c.AllowClassicalIdentity = *dec.AllowClassicalIdentity
  	}
  	if dec.DiscoveryV4 != nil {
  		c.DiscoveryV4 = *dec.DiscoveryV4
+diff -ruN a/p2p/enode/pqid_ksarovar.go b/p2p/enode/pqid_ksarovar.go
+--- a/p2p/enode/pqid_ksarovar.go	1970-01-01 05:30:00
++++ b/p2p/enode/pqid_ksarovar.go	2026-12-16 20:07:36
+@@ -0,0 +1,43 @@
++// Copyright 2026 The Ksarovar Authors
++// This file is part of the go-ethereum library.
++//
++// The go-ethereum library is free software: you can redistribute it and/or modify
++// it under the terms of the GNU Lesser General Public License as published by
++// the Free Software Foundation, either version 3 of the License, or
++// (at your option) any later version.
++//
++// The go-ethereum library is distributed in the hope that it will be useful,
++// but WITHOUT ANY WARRANTY; without even the implied warranty of
++// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
++// GNU Lesser General Public License for more details.
++//
++// You should have received a copy of the GNU Lesser General Public License
++// along with the go-ethereum library. If not, see <http://www.gnu.org/licenses/>.
++
++package enode
++
++import (
++	"crypto/ecdsa"
++	"net"
++
++	"github.com/ethereum/go-ethereum/p2p/enr"
++	"github.com/ethereum/go-ethereum/p2p/pqnode"
++)
++
++// NewV4PQ is NewV4 for a node whose post-quantum identity is known (Ksarovar
++// Phase 2b).
++func NewV4PQ(pubkey *ecdsa.PublicKey, ip net.IP, tcp, udp int, pqid pqnode.ID) *Node {
++	return newV4(pubkey, ip, tcp, udp, pqid)
++}
++
++// PQID returns the post-quantum node ID in the node's record or enode URL. The
++// value is a claim: the node proves it in the RLPx handshake.
++func (n *Node) PQID() (pqnode.ID, bool) {
++	var id pqnode.ID
++	if err := n.Load(&id); err != nil {
++		return pqnode.ID{}, false
++	}
++	return id, true
++}
++
++var _ enr.Entry = pqnode.ID{}
+diff -ruN a/p2p/enode/pqid_ksarovar_test.go b/p2p/enode/pqid_ksarovar_test.go
+--- a/p2p/enode/pqid_ksarovar_test.go	1970-01-01 05:30:00
++++ b/p2p/enode/pqid_ksarovar_test.go	2026-12-16 20:13:08
+@@ -0,0 +1,131 @@
++// Copyright 2026 The Ksarovar Authors
++// This file is part of the go-ethereum library.
++//
++// The go-ethereum library is free software: you can redistribute it and/or modify
++// it under the terms of the GNU Lesser General Public License as published by
++// the Free Software Foundation, either version 3 of the License, or
++// (at your option) any later version.
++//
++// The go-ethereum library is distributed in the hope that it will be useful,
++// but WITHOUT ANY WARRANTY; without even the implied warranty of
++// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
++// GNU Lesser General Public License for more details.
++//
++// You should have received a copy of the GNU Lesser General Public License
++// along with the go-ethereum library. If not, see <http://www.gnu.org/licenses/>.
++
++package enode
++
++import (
++	"crypto/ecdsa"
++	"net"
++	"strings"
++	"testing"
++
++	"github.com/ethereum/go-ethereum/crypto"
++	"github.com/ethereum/go-ethereum/p2p/enr"
++	"github.com/ethereum/go-ethereum/p2p/pqnode"
++	"github.com/ethereum/go-ethereum/rlp"
++)
++
++func testKey(t *testing.T) *ecdsa.PrivateKey {
++	key, err := crypto.GenerateKey()
++	if err != nil {
++		t.Fatal(err)
++	}
++	return key
++}
++
++func TestPQIDInURL(t *testing.T) {
++	key, pqid := testKey(t), pqnode.ID{0xab, 31: 0xcd}
++	plain := NewV4(&key.PublicKey, net.IP{127, 0, 0, 1}, 30303, 30303)
++	if _, ok := plain.PQID(); ok {
++		t.Fatal("plain node has a PQ node ID")
++	}
++	for _, udp := range []int{30303, 30301} {
++		n := NewV4PQ(&key.PublicKey, net.IP{127, 0, 0, 1}, 30303, udp, pqid)
++		if n.ID() != plain.ID() {
++			t.Fatal("the PQ node ID changed the node ID")
++		}
++		if !strings.Contains(n.URLv4(), "pqid="+pqid.String()) {
++			t.Fatalf("URL without pqid: %s", n.URLv4())
++		}
++		for _, url := range []string{n.URLv4(), n.String()} {
++			parsed, err := ParseV4(url)
++			if err != nil {
++				t.Fatal(err)
++			}
++			if got, ok := parsed.PQID(); !ok || got != pqid || parsed.UDP() != udp || parsed.URLv4() != n.URLv4() {
++				t.Fatalf("%s: parsed as %s", url, parsed.URLv4())
++			}
++		}
++		text, err := n.MarshalText()
++		if err != nil {
++			t.Fatal(err)
++		}
++		var decoded Node
++		if err := decoded.UnmarshalText(text); err != nil {
++			t.Fatal(err)
++		}
++		if got, _ := decoded.PQID(); got != pqid {
++			t.Fatal("config file encoding lost the PQ node ID")
++		}
++	}
++	named, err := ParseV4(strings.Replace(NewV4PQ(&key.PublicKey, net.IP{127, 0, 0, 1}, 1, 1, pqid).URLv4(), "127.0.0.1", "node.example", 1))
++	if err != nil {
++		t.Fatal(err)
++	}
++	if got, _ := named.PQID(); got != pqid || !strings.Contains(named.URLv4(), "pqid=") {
++		t.Fatal("PQ node ID lost for a node with a DNS name")
++	}
++	// Anything that is not exactly one valid ID must fail, not be ignored.
++	base := plain.URLv4()
++	for _, query := range []string{
++		"?pqid=", "?pqid=00", "?pqid=zz", "?pqid=" + pqid.String() + "00",
++		"?pqid=" + pqid.String() + "&pqid=" + pqid.String(),
++		"?discport=1;pqid=" + pqid.String(), "?pqid=%zz",
++	} {
++		if _, err := ParseV4(base + query); err == nil {
++			t.Errorf("accepted %q", query)
++		}
++	}
++}
++
++// A signed record with every entry a Ksarovar node can publish stays within the
++// 300-byte limit of EIP-778.
++func TestPQIDInRecord(t *testing.T) {
++	key, pqid := testKey(t), pqnode.ID{1, 2, 3}
++	var r enr.Record
++	r.Set(enr.IPv4{255, 255, 255, 255})
++	r.Set(enr.IPv6(net.ParseIP("2001:db8:ffff:ffff:ffff:ffff:ffff:ffff")))
++	r.Set(enr.TCP(65535))
++	r.Set(enr.UDP(65535))
++	r.Set(enr.UDP6(65535))
++	r.Set(enr.TCP6(65535))
++	r.Set(enr.WithEntry("eth", []struct {
++		Hash [4]byte
++		Next uint64
++	}{{Next: 1 << 63}}))
++	r.Set(enr.WithEntry("snap", []uint{}))
++	r.Set(pqid)
++	r.SetSeq(1 << 62)
++	if err := SignV4(&r, key); err != nil {
++		t.Fatal(err)
++	}
++	blob, err := rlp.EncodeToBytes(&r)
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Logf("record size %d of %d bytes", len(blob), enr.SizeLimit)
++	n, err := New(ValidSchemes, &r)
++	if err != nil {
++		t.Fatal(err)
++	}
++	parsed, err := Parse(ValidSchemes, n.String())
++	if err != nil {
++		t.Fatal(err)
++	}
++	if got, ok := parsed.PQID(); !ok || got != pqid {
++		t.Fatalf("record lost the PQ node ID: %v %v", got, ok)
++	}
++}
+diff -ruN a/p2p/enode/urlv4.go b/p2p/enode/urlv4.go
+--- a/p2p/enode/urlv4.go	2026-12-03 09:41:42
++++ b/p2p/enode/urlv4.go	2026-12-16 20:07:44
+@@ -29,6 +29,7 @@
+ 	"github.com/ethereum/go-ethereum/common/math"
+ 	"github.com/ethereum/go-ethereum/crypto"
+ 	"github.com/ethereum/go-ethereum/p2p/enr"
++	"github.com/ethereum/go-ethereum/p2p/pqnode"
+ )
+ 
+ var (
+@@ -68,6 +69,10 @@
+ // and UDP discovery port 30301.
+ //
+ //	enode://<hex node id>@10.3.58.6:30303?discport=30301
++//
++// Ksarovar: the query parameter "pqid" holds the node's post-quantum node ID
++// (64 hex digits, see package pqnode). A server only accepts the node under
++// that identity.
+ func ParseV4(rawurl string) (*Node, error) {
+ 	if m := incompleteNodeURL.FindStringSubmatch(rawurl); m != nil {
+ 		id, err := parsePubkey(m[1])
+@@ -82,6 +87,10 @@
+ // NewV4 creates a node from discovery v4 node information. The record
+ // contained in the node has a zero-length signature.
+ func NewV4(pubkey *ecdsa.PublicKey, ip net.IP, tcp, udp int) *Node {
++	return newV4(pubkey, ip, tcp, udp)
++}
++
++func newV4(pubkey *ecdsa.PublicKey, ip net.IP, tcp, udp int, extra ...enr.Entry) *Node {
+ 	var r enr.Record
+ 	if len(ip) > 0 {
+ 		r.Set(enr.IP(ip))
+@@ -92,6 +101,9 @@
+ 	if tcp != 0 {
+ 		r.Set(enr.TCP(tcp))
+ 	}
++	for _, e := range extra {
++		r.Set(e)
++	}
+ 	signV4Compat(&r, pubkey)
+ 	n, err := New(v4CompatID{}, &r)
+ 	if err != nil {
+@@ -132,7 +144,11 @@
+ 		return nil, errors.New("invalid port")
+ 	}
+ 	udpPort = tcpPort
+-	qv := u.Query()
++	// Ksarovar: u.Query() drops malformed parameters, which could hide a pqid.
++	qv, err := url.ParseQuery(u.RawQuery)
++	if err != nil {
++		return nil, fmt.Errorf("invalid query: %v", err)
++	}
+ 	if qv.Get("discport") != "" {
+ 		udpPort, err = strconv.ParseUint(qv.Get("discport"), 10, 16)
+ 		if err != nil {
+@@ -140,8 +156,22 @@
+ 		}
+ 	}
+ 
++	// Ksarovar: post-quantum node ID. A malformed or repeated value is an error:
++	// ignoring it would silently drop the identity check.
++	var extra []enr.Entry
++	if vals, ok := qv[pqnode.URLParam]; ok {
++		if len(vals) != 1 {
++			return nil, errors.New("multiple pqid values in query")
++		}
++		pqid, err := pqnode.ParseID(vals[0])
++		if err != nil {
++			return nil, err
++		}
++		extra = append(extra, pqid)
++	}
++
+ 	// Create the node.
+-	node := NewV4(id, ip, int(tcpPort), int(udpPort))
++	node := newV4(id, ip, int(tcpPort), int(udpPort), extra...)
+ 	if ip == nil && u.Hostname() != "" {
+ 		node = node.WithHostname(u.Hostname())
+ 	}
+@@ -174,22 +204,25 @@
+ 	default:
+ 		nodeid = fmt.Sprintf("%s.%x", scheme, n.id[:])
+ 	}
++	query := make(url.Values)
++	if n.UDP() != n.TCP() {
++		query.Set("discport", strconv.Itoa(n.UDP()))
++	}
++	if pqid, ok := n.PQID(); ok {
++		query.Set(pqnode.URLParam, pqid.String())
++	}
+ 	u := url.URL{Scheme: "enode"}
+ 	if n.Hostname() != "" {
+ 		// For nodes with a DNS name: include DNS name, TCP port, and optional UDP port
+ 		u.User = url.User(nodeid)
+ 		u.Host = fmt.Sprintf("%s:%d", n.Hostname(), n.TCP())
+-		if n.UDP() != n.TCP() {
+-			u.RawQuery = "discport=" + strconv.Itoa(n.UDP())
+-		}
++		u.RawQuery = query.Encode()
+ 	} else if n.ip.IsValid() {
+ 		// For IP-based nodes: include IP address, TCP port, and optional UDP port
+ 		addr := net.TCPAddr{IP: n.IP(), Port: n.TCP()}
+ 		u.User = url.User(nodeid)
+ 		u.Host = addr.String()
+-		if n.UDP() != n.TCP() {
+-			u.RawQuery = "discport=" + strconv.Itoa(n.UDP())
+-		}
++		u.RawQuery = query.Encode()
+ 	} else {
+ 		u.Host = nodeid
+ 	}
+diff -ruN a/p2p/identity_ksarovar.go b/p2p/identity_ksarovar.go
+--- a/p2p/identity_ksarovar.go	1970-01-01 05:30:00
++++ b/p2p/identity_ksarovar.go	2026-12-16 20:09:29
+@@ -0,0 +1,177 @@
++// Copyright 2026 The Ksarovar Authors
++// This file is part of the go-ethereum library.
++//
++// The go-ethereum library is free software: you can redistribute it and/or modify
++// it under the terms of the GNU Lesser General Public License as published by
++// the Free Software Foundation, either version 3 of the License, or
++// (at your option) any later version.
++//
++// The go-ethereum library is distributed in the hope that it will be useful,
++// but WITHOUT ANY WARRANTY; without even the implied warranty of
++// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
++// GNU Lesser General Public License for more details.
++//
++// You should have received a copy of the GNU Lesser General Public License
++// along with the go-ethereum library. If not, see <http://www.gnu.org/licenses/>.
++
++// Ksarovar Phase 2b: post-quantum identities of peers.
++//
++// Every RLPx connection proves the ML-DSA-44 identity of both nodes (package
++// p2p/rlpx). A proof alone only says that the peer owns some identity. To stop
++// an attacker who can break secp256k1 from connecting as a known node, the
++// server also has to know which identity belongs to that node. It takes this
++// from the enode URL (?pqid=) or node record of static and trusted peers and
++// pins it: a connection in either direction that claims such a node's ID is
++// refused unless it proves the pinned identity.
++//
++// The pin is kept apart from the node objects on purpose. Discovery may replace
++// a static node's record with a newer one, and records are signed with
++// secp256k1 only, so a record must never change a pin.
++
++package p2p
++
++import (
++	"fmt"
++	"sync"
++
++	"github.com/ethereum/go-ethereum/crypto/pqsig"
++	"github.com/ethereum/go-ethereum/p2p/enode"
++	"github.com/ethereum/go-ethereum/p2p/pqnode"
++)
++
++// identityPins holds the required post-quantum identities of configured peers.
++type identityPins struct {
++	mu      sync.Mutex
++	static  map[enode.ID]pqnode.ID
++	trusted map[enode.ID]pqnode.ID
++}
++
++// pinStatic pins the identity of a static node. A node without one leaves an
++// existing pin in place, so a pin is only lifted by removing the peer.
++func (p *identityPins) pinStatic(n *enode.Node) { p.pin(&p.static, n) }
++
++// pinTrusted pins the identity of a trusted node.
++func (p *identityPins) pinTrusted(n *enode.Node) { p.pin(&p.trusted, n) }
++
++func (p *identityPins) pin(set *map[enode.ID]pqnode.ID, n *enode.Node) {
++	id, ok := n.PQID()
++	if !ok {
++		return
++	}
++	p.mu.Lock()
++	defer p.mu.Unlock()
++	if *set == nil {
++		*set = make(map[enode.ID]pqnode.ID)
++	}
++	(*set)[n.ID()] = id
++}
++
++func (p *identityPins) unpinStatic(id enode.ID) {
++	p.mu.Lock()
++	defer p.mu.Unlock()
++	delete(p.static, id)
++}
++
++func (p *identityPins) unpinTrusted(id enode.ID) {
++	p.mu.Lock()
++	defer p.mu.Unlock()
++	delete(p.trusted, id)
++}
++
++// required returns the identities that the node must prove. There can be two,
++// one from each set; if they differ, no connection satisfies both.
++func (p *identityPins) required(id enode.ID) (ids []pqnode.ID) {
++	p.mu.Lock()
++	defer p.mu.Unlock()
++	if pqid, ok := p.static[id]; ok {
++		ids = append(ids, pqid)
++	}
++	if pqid, ok := p.trusted[id]; ok {
++		ids = append(ids, pqid)
++	}
++	return ids
++}
++
++// pqIdentity returns the post-quantum node ID that the peer proved in the
++// encryption handshake.
++func (t *rlpxTransport) pqIdentity() (pqnode.ID, bool) {
++	return t.conn.PeerIdentity()
++}
++
++// pqIdentity returns the proven post-quantum node ID of the remote node.
++func (c *conn) pqIdentity() (pqnode.ID, bool) {
++	if t, ok := c.transport.(interface{ pqIdentity() (pqnode.ID, bool) }); ok {
++		return t.pqIdentity()
++	}
++	return pqnode.ID{}, false
++}
++
++// checkIdentity verifies that the connection proved every identity that is
++// known for its node: the pins and, for a connection we dialed, the one in the
++// dialed node's record. The pins apply even if --rlpx.allowclassical or
++// --rlpx.allowclassicalid accept peers without an identity.
++func (srv *Server) checkIdentity(c *conn) error {
++	want := srv.pins.required(c.node.ID())
++	if !c.is(inboundConn) {
++		if pqid, ok := c.node.PQID(); ok {
++			want = append(want, pqid)
++		}
++	}
++	got, proven := c.pqIdentity()
++	for _, w := range want {
++		if !proven || got != w {
++			have := "none"
++			if proven {
++				have = got.String()
++			}
++			srv.log.Warn("Refused peer with wrong post-quantum identity", "id", c.node.ID(), "addr", c.fd.RemoteAddr(), "conn", c.flags, "want", w, "have", have)
++			return DiscUnexpectedIdentity
++		}
++	}
++	return nil
++}
++
++// enforcePins disconnects the node if it is connected without the identity that
++// is now pinned for it.
++func (srv *Server) enforcePins(id enode.ID) {
++	srv.doPeerOp(func(peers map[enode.ID]*Peer) {
++		if p := peers[id]; p != nil && srv.checkIdentity(p.rw) != nil {
++			// Disconnect waits for the peer's loop, which may be waiting for us.
++			go p.Disconnect(DiscUnexpectedIdentity)
++		}
++	})
++}
++
++// setupIdentity prepares the local post-quantum identity and the pins of the
++// configured peers.
++func (srv *Server) setupIdentity() error {
++	if srv.PQPrivateKey == nil {
++		key, err := pqsig.GenerateKey()
++		if err != nil {
++			return fmt.Errorf("can't generate post-quantum node key: %v", err)
++		}
++		srv.PQPrivateKey = key
++		srv.log.Debug("Using a temporary post-quantum node identity", "pqid", pqnode.KeyID(key))
++	}
++	unpinned := make(map[enode.ID]struct{})
++	for _, n := range srv.StaticNodes {
++		srv.pins.pinStatic(n)
++		unpinned[n.ID()] = struct{}{}
++	}
++	for _, n := range srv.TrustedNodes {
++		srv.pins.pinTrusted(n)
++		unpinned[n.ID()] = struct{}{}
++	}
++	for id := range unpinned {
++		switch ids := srv.pins.required(id); {
++		case len(ids) == 2 && ids[0] != ids[1]:
++			return fmt.Errorf("node %v has different post-quantum identities in StaticNodes and TrustedNodes", id)
++		case len(ids) > 0:
++			delete(unpinned, id)
++		}
++	}
++	if len(unpinned) > 0 {
++		srv.log.Warn("Static or trusted peers without a pinned post-quantum identity (no pqid in the enode URL)", "count", len(unpinned))
++	}
++	return nil
++}
+diff -ruN a/p2p/identity_ksarovar_test.go b/p2p/identity_ksarovar_test.go
+--- a/p2p/identity_ksarovar_test.go	1970-01-01 05:30:00
++++ b/p2p/identity_ksarovar_test.go	2026-12-16 20:16:38
+@@ -0,0 +1,370 @@
++// Copyright 2026 The Ksarovar Authors
++// This file is part of the go-ethereum library.
++//
++// The go-ethereum library is free software: you can redistribute it and/or modify
++// it under the terms of the GNU Lesser General Public License as published by
++// the Free Software Foundation, either version 3 of the License, or
++// (at your option) any later version.
++//
++// The go-ethereum library is distributed in the hope that it will be useful,
++// but WITHOUT ANY WARRANTY; without even the implied warranty of
++// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
++// GNU Lesser General Public License for more details.
++//
++// You should have received a copy of the GNU Lesser General Public License
++// along with the go-ethereum library. If not, see <http://www.gnu.org/licenses/>.
++
++package p2p
++
++import (
++	"crypto/ecdsa"
++	"net"
++	"testing"
++	"time"
++
++	"github.com/ethereum/go-ethereum/crypto/pqsig"
++	"github.com/ethereum/go-ethereum/internal/testlog"
++	"github.com/ethereum/go-ethereum/log"
++	"github.com/ethereum/go-ethereum/p2p/enode"
++	"github.com/ethereum/go-ethereum/p2p/pqnode"
++)
++
++type idKeys struct {
++	ec *ecdsa.PrivateKey
++	pq *pqsig.PrivateKey
++}
++
++func newIDKeys(t *testing.T) idKeys {
++	t.Helper()
++	pq, err := pqsig.GenerateKey()
++	if err != nil {
++		t.Fatal(err)
++	}
++	return idKeys{newkey(), pq}
++}
++
++// node returns the node as listed in a peer table, with or without its pin.
++func (k idKeys) node(srv *Server, pinned bool) *enode.Node {
++	addr := srv.listener.Addr().(*net.TCPAddr)
++	if pinned {
++		return enode.NewV4PQ(&k.ec.PublicKey, addr.IP, addr.Port, 0, pqnode.KeyID(k.pq))
++	}
++	return enode.NewV4(&k.ec.PublicKey, addr.IP, addr.Port, 0)
++}
++
++func (k idKeys) id() enode.ID { return enode.PubkeyToIDV4(&k.ec.PublicKey) }
++
++// startIDServer starts a server with the real RLPx transport.
++func startIDServer(t *testing.T, keys idKeys, mod func(*Config)) *Server {
++	t.Helper()
++	cfg := Config{
++		Name: "test", MaxPeers: 10, ListenAddr: "127.0.0.1:0", NoDiscovery: true,
++		PrivateKey: keys.ec, PQPrivateKey: keys.pq,
++		Logger: testlog.Logger(t, log.LevelWarn),
++		Protocols: []Protocol{{Name: "idle", Version: 1, Length: 1, Run: func(p *Peer, rw MsgReadWriter) error {
++			_, err := rw.ReadMsg()
++			return err
++		}}},
++	}
++	if mod != nil {
++		mod(&cfg)
++	}
++	srv := &Server{Config: cfg}
++	if err := srv.Start(); err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(srv.Stop)
++	return srv
++}
++
++func findPeer(srv *Server, id enode.ID) *Peer {
++	for _, p := range srv.Peers() {
++		if p.ID() == id {
++			return p
++		}
++	}
++	return nil
++}
++
++func waitPeer(t *testing.T, srv *Server, id enode.ID) *Peer {
++	t.Helper()
++	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
++		if p := findPeer(srv, id); p != nil {
++			return p
++		}
++	}
++	t.Fatal("peer did not connect")
++	return nil
++}
++
++func waitNoPeer(t *testing.T, srv *Server, id enode.ID) {
++	t.Helper()
++	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
++		if findPeer(srv, id) == nil {
++			return
++		}
++	}
++	t.Fatal("peer is still connected")
++}
++
++// dial connects from one server to another once, outside the dial scheduler,
++// and returns the result of the connection setup on the dialing side.
++func dial(t *testing.T, from *Server, to *enode.Node) error {
++	t.Helper()
++	ep, _ := to.TCPEndpoint()
++	fd, err := net.Dial("tcp", ep.String())
++	if err != nil {
++		t.Fatal(err)
++	}
++	return from.SetupConn(fd, dynDialedConn, to)
++}
++
++// neverConnects checks that id does not become (or stay) a peer.
++func neverConnects(t *testing.T, srv *Server, id enode.ID) {
++	t.Helper()
++	time.Sleep(300 * time.Millisecond)
++	if findPeer(srv, id) != nil {
++		t.Fatal("peer with the wrong post-quantum identity connected")
++	}
++}
++
++func TestServerIdentity(t *testing.T) {
++	a, b := newIDKeys(t), newIDKeys(t)
++	srvB := startIDServer(t, b, nil)
++	srvA := startIDServer(t, a, func(c *Config) {
++		c.StaticNodes = []*enode.Node{b.node(srvB, true)}
++		c.TrustedNodes = c.StaticNodes
++	})
++	pb, pa := waitPeer(t, srvA, b.id()), waitPeer(t, srvB, a.id())
++	for _, test := range []struct {
++		p    *Peer
++		want pqnode.ID
++	}{{pb, pqnode.KeyID(b.pq)}, {pa, pqnode.KeyID(a.pq)}} {
++		info := test.p.Info()
++		if !info.Network.PostQuantum || info.Network.PQIdentity != test.want.String() {
++			t.Fatalf("peer info: postQuantum=%v pqIdentity=%q, want %v", info.Network.PostQuantum, info.Network.PQIdentity, test.want)
++		}
++	}
++	// The inbound peer's enode URL shows the identity, so it can be copied.
++	if got, _ := pa.Node().PQID(); got != pqnode.KeyID(a.pq) {
++		t.Fatal("inbound peer's node has no PQ node ID")
++	}
++	// The local record and enode URL publish the identity.
++	if got, _ := srvA.Self().PQID(); got != pqnode.KeyID(a.pq) {
++		t.Fatal("local node record has no PQ node ID")
++	}
++}
++
++// The attacker knows node b's secp256k1 key, as if the curve were broken, but
++// not its ML-DSA key.
++func TestServerImpersonation(t *testing.T) {
++	a, b := newIDKeys(t), newIDKeys(t)
++	attacker := idKeys{ec: b.ec, pq: newIDKeys(t).pq}
++
++	for _, set := range []string{"static", "trusted", "addPeer", "addTrustedPeer"} {
++		t.Run("inbound/"+set, func(t *testing.T) {
++			fake := startIDServer(t, attacker, nil)
++			// b's table entry points to a port that nobody answers.
++			ln, err := net.Listen("tcp", "127.0.0.1:0")
++			if err != nil {
++				t.Fatal(err)
++			}
++			dead := ln.Addr().(*net.TCPAddr)
++			ln.Close()
++			real := enode.NewV4PQ(&b.ec.PublicKey, dead.IP, dead.Port, 0, pqnode.KeyID(b.pq))
++			srv := startIDServer(t, a, func(c *Config) {
++				switch set {
++				case "static":
++					c.StaticNodes = []*enode.Node{real}
++				case "trusted":
++					c.TrustedNodes = []*enode.Node{real}
++				}
++			})
++			switch set {
++			case "addPeer":
++				srv.AddPeer(real)
++			case "addTrustedPeer":
++				srv.AddTrustedPeer(real)
++			}
++			dial(t, fake, a.node(srv, true))
++			neverConnects(t, srv, b.id())
++
++			// Lifting the pin lets the connection through: it was the pin that
++			// stopped it.
++			switch set {
++			case "static", "addPeer":
++				srv.RemovePeer(real)
++			default:
++				srv.RemoveTrustedPeer(real)
++			}
++			if err := dial(t, fake, a.node(srv, true)); err != nil {
++				t.Fatal(err)
++			}
++			waitPeer(t, srv, b.id())
++		})
++	}
++	t.Run("outbound", func(t *testing.T) {
++		fake := startIDServer(t, attacker, nil) // answers at b's address
++		srv := startIDServer(t, a, func(c *Config) {
++			c.StaticNodes = []*enode.Node{b.node(fake, true)}
++		})
++		neverConnects(t, srv, b.id())
++	})
++	t.Run("outbound/record", func(t *testing.T) {
++		// A dialed node that is not configured is checked against its record.
++		fake, srv := startIDServer(t, attacker, nil), startIDServer(t, a, nil)
++		if err := dial(t, srv, b.node(fake, true)); err != DiscUnexpectedIdentity {
++			t.Fatalf("want %v, got %v", DiscUnexpectedIdentity, err)
++		}
++	})
++	t.Run("forged record", func(t *testing.T) {
++		// Discovery delivers a record with the attacker's identity for a pinned
++		// node. The pin wins, although the record matches the proof.
++		fake := startIDServer(t, attacker, nil)
++		srv := startIDServer(t, a, func(c *Config) {
++			c.TrustedNodes = []*enode.Node{b.node(fake, true)}
++		})
++		if err := dial(t, srv, attacker.node(fake, true)); err != DiscUnexpectedIdentity {
++			t.Fatalf("want %v, got %v", DiscUnexpectedIdentity, err)
++		}
++	})
++}
++
++// Pinning an identity for a node that is already connected with another one
++// disconnects it, and adding the node again without a pin does not lift it.
++func TestServerPinConnectedPeer(t *testing.T) {
++	a, b := newIDKeys(t), newIDKeys(t)
++	attacker := idKeys{ec: b.ec, pq: newIDKeys(t).pq}
++	fake, srv := startIDServer(t, attacker, nil), startIDServer(t, a, nil)
++	if err := dial(t, fake, a.node(srv, true)); err != nil {
++		t.Fatal(err)
++	}
++	waitPeer(t, srv, b.id())
++	srv.AddTrustedPeer(b.node(fake, true))
++	waitNoPeer(t, srv, b.id())
++
++	srv.AddTrustedPeer(b.node(fake, false))
++	dial(t, fake, a.node(srv, true))
++	neverConnects(t, srv, b.id())
++
++	// A correct pin keeps the peer connected.
++	srv.AddTrustedPeer(attacker.node(fake, true))
++	if err := dial(t, fake, a.node(srv, true)); err != nil {
++		t.Fatal(err)
++	}
++	waitPeer(t, srv, b.id())
++	srv.AddTrustedPeer(attacker.node(fake, true))
++	time.Sleep(200 * time.Millisecond)
++	if findPeer(srv, b.id()) == nil {
++		t.Fatal("peer with the pinned identity was disconnected")
++	}
++}
++
++// phase2aTransport is the transport of a node without Phase 2b.
++func phase2aTransport(fd net.Conn, dialDest *ecdsa.PublicKey) transport { return newRLPX(fd, dialDest) }
++
++func TestServerAllowClassicalIdentity(t *testing.T) {
++	for _, test := range []struct {
++		name          string
++		allow, pinned bool
++		connects      bool
++	}{
++		{"default", false, false, false},
++		{"allowed", true, false, true},
++		{"allowed but pinned", true, true, false},
++	} {
++		t.Run(test.name, func(t *testing.T) {
++			a, old := newIDKeys(t), newIDKeys(t)
++			oldSrv := &Server{
++				Config: Config{Name: "2a", MaxPeers: 5, ListenAddr: "127.0.0.1:0", NoDiscovery: true, PrivateKey: old.ec,
++					Logger: testlog.Logger(t, log.LevelWarn)},
++				newTransport: phase2aTransport,
++			}
++			if err := oldSrv.Start(); err != nil {
++				t.Fatal(err)
++			}
++			defer oldSrv.Stop()
++			srv := startIDServer(t, a, func(c *Config) {
++				c.AllowClassicalIdentity = test.allow
++				c.Protocols = nil
++				if test.pinned {
++					c.TrustedNodes = []*enode.Node{old.node(oldSrv, true)}
++				}
++			})
++			err := dial(t, srv, old.node(oldSrv, false))
++			if test.connects {
++				if err != nil {
++					t.Fatal(err)
++				}
++				if info := waitPeer(t, srv, old.id()).Info(); !info.Network.PostQuantum || info.Network.PQIdentity != "" {
++					t.Fatalf("unexpected peer info %+v", info.Network)
++				}
++				return
++			}
++			if err == nil {
++				t.Fatal("Phase 2a node accepted")
++			}
++			neverConnects(t, srv, old.id())
++		})
++	}
++}
++
++// Conflicting pins are a configuration error.
++func TestServerConflictingPins(t *testing.T) {
++	k, ip := newkey(), net.IP{127, 0, 0, 1}
++	srv := &Server{Config: Config{
++		PrivateKey: newkey(), NoDiscovery: true, MaxPeers: 1, Logger: testlog.Logger(t, log.LevelWarn),
++		StaticNodes:  []*enode.Node{enode.NewV4PQ(&k.PublicKey, ip, 1, 0, pqnode.ID{1})},
++		TrustedNodes: []*enode.Node{enode.NewV4PQ(&k.PublicKey, ip, 1, 0, pqnode.ID{2})},
++	}}
++	if err := srv.Start(); err == nil {
++		srv.Stop()
++		t.Fatal("server started with conflicting pins")
++	}
++}
++
++// Nodes find each other through a bootnode with either discovery protocol, get
++// the PQ node ID from the discovered record, and connect with proven
++// identities.
++func TestServerIdentityDiscovery(t *testing.T) {
++	for name, v5 := range map[string]bool{"v4": false, "v5": true} {
++		t.Run(name, func(t *testing.T) {
++			disc := func(boot ...*enode.Node) func(*Config) {
++				return func(c *Config) {
++					c.NoDiscovery, c.DiscoveryV4, c.DiscoveryV5 = false, !v5, v5
++					c.BootstrapNodes, c.BootstrapNodesV5 = boot, boot
++					c.DialRatio = 2 // half of the slots for inbound peers
++				}
++			}
++			a, b, boot := newIDKeys(t), newIDKeys(t), newIDKeys(t)
++			bootSrv := startIDServer(t, boot, disc())
++			srvA := startIDServer(t, a, disc(bootSrv.Self()))
++			srvB := startIDServer(t, b, disc(bootSrv.Self()))
++
++			var p *Peer
++			for end := time.Now().Add(45 * time.Second); time.Now().Before(end) && p == nil; time.Sleep(50 * time.Millisecond) {
++				p = findPeer(srvA, b.id())
++			}
++			if p == nil {
++				t.Fatal("nodes did not connect through discovery")
++			}
++			if got := p.Info().Network.PQIdentity; got != pqnode.KeyID(b.pq).String() {
++				t.Fatalf("wrong identity %q", got)
++			}
++			// The signed record obtained over the network carries the identity.
++			var rec *enode.Node
++			var err error
++			if v5 {
++				rec, err = srvA.DiscoveryV5().RequestENR(srvB.Self())
++			} else {
++				rec, err = srvA.DiscoveryV4().RequestENR(srvB.Self())
++			}
++			if err != nil {
++				t.Fatal(err)
++			}
++			if got, ok := rec.PQID(); !ok || got != pqnode.KeyID(b.pq) {
++				t.Fatalf("record of b has PQ node ID %v %v", got, ok)
++			}
++		})
++	}
++}
 diff -ruN a/p2p/peer.go b/p2p/peer.go
 --- a/p2p/peer.go	2026-12-03 09:41:42
-+++ b/p2p/peer.go	2026-12-12 15:24:48
-@@ -556,6 +556,7 @@
++++ b/p2p/peer.go	2026-12-16 20:09:29
+@@ -556,6 +556,8 @@
  		Inbound       bool   `json:"inbound"`
  		Trusted       bool   `json:"trusted"`
  		Static        bool   `json:"static"`
-+		PostQuantum   bool   `json:"postQuantum"` // Ksarovar: hybrid ML-KEM-768 RLPx session
++		PostQuantum   bool   `json:"postQuantum"`          // Ksarovar: hybrid ML-KEM-768 RLPx session
++		PQIdentity    string `json:"pqIdentity,omitempty"` // Ksarovar: PQ node ID the peer proved with its ML-DSA-44 node key
  	} `json:"network"`
  	Protocols map[string]interface{} `json:"protocols"` // Sub-protocol specific metadata fields
  }
-@@ -583,6 +584,9 @@
+@@ -583,6 +585,12 @@
  	info.Network.Inbound = p.rw.is(inboundConn)
  	info.Network.Trusted = p.rw.is(trustedConn)
  	info.Network.Static = p.rw.is(staticDialedConn)
 +	if t, ok := p.rw.transport.(*rlpxTransport); ok {
 +		info.Network.PostQuantum = t.conn.PostQuantum()
 +	}
++	if pqid, ok := p.rw.pqIdentity(); ok {
++		info.Network.PQIdentity = pqid.String()
++	}
  
  	// Gather all the running protocol infos
  	for _, proto := range p.running {
+diff -ruN a/p2p/pqnode/pqnode.go b/p2p/pqnode/pqnode.go
+--- a/p2p/pqnode/pqnode.go	1970-01-01 05:30:00
++++ b/p2p/pqnode/pqnode.go	2026-12-16 20:07:36
+@@ -0,0 +1,115 @@
++// Copyright 2026 The Ksarovar Authors
++// This file is part of the go-ethereum library.
++//
++// The go-ethereum library is free software: you can redistribute it and/or modify
++// it under the terms of the GNU Lesser General Public License as published by
++// the Free Software Foundation, either version 3 of the License, or
++// (at your option) any later version.
++//
++// The go-ethereum library is distributed in the hope that it will be useful,
++// but WITHOUT ANY WARRANTY; without even the implied warranty of
++// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
++// GNU Lesser General Public License for more details.
++//
++// You should have received a copy of the GNU Lesser General Public License
++// along with the go-ethereum library. If not, see <http://www.gnu.org/licenses/>.
++
++// Package pqnode implements the post-quantum identity of a Ksarovar network
++// node (Phase 2b).
++//
++// A node keeps its secp256k1 node key: the node ID, the enode URL, the node
++// record signature and the discovery protocols are built on it. Next to it, the
++// node has a persistent ML-DSA-44 (FIPS 204) node key. The node proves
++// possession of that key in every RLPx handshake (package p2p/rlpx).
++//
++// An ML-DSA-44 public key is 1,312 bytes, too large for a node record (300
++// bytes) or an enode URL. Both carry its 32-byte fingerprint instead, the PQ
++// node ID:
++//
++//	keccak256("ksarovar/node/v1" || ML-DSA-44 public key)
++//
++// in the node record under the key "pqid" and in the enode URL as the query
++// parameter "pqid" (64 hex digits).
++package pqnode
++
++import (
++	"bytes"
++	"encoding/hex"
++	"errors"
++	"fmt"
++	"os"
++
++	"github.com/ethereum/go-ethereum/crypto"
++	"github.com/ethereum/go-ethereum/crypto/pqsig"
++)
++
++// idLabel separates node fingerprints from account addresses, which hash the
++// bare public key.
++const idLabel = "ksarovar/node/v1"
++
++// URLParam is the enode URL query parameter that holds the PQ node ID.
++const URLParam = "pqid"
++
++// ID is the fingerprint of a node's ML-DSA-44 public key.
++type ID [32]byte
++
++// ENRKey implements enr.Entry. The record value is the 32-byte ID.
++func (ID) ENRKey() string { return "pqid" }
++
++// String returns the ID as 64 hex digits, the form used in enode URLs.
++func (id ID) String() string { return hex.EncodeToString(id[:]) }
++
++// ParseID parses the 64 hex digit form of an ID.
++func ParseID(s string) (ID, error) {
++	var id ID
++	b, err := hex.DecodeString(s)
++	if err != nil {
++		return id, fmt.Errorf("invalid PQ node ID: %v", err)
++	}
++	if len(b) != len(id) {
++		return id, fmt.Errorf("invalid PQ node ID: length %d, want %d hex digits", len(s), 2*len(id))
++	}
++	copy(id[:], b)
++	return id, nil
++}
++
++// PubkeyToID returns the ID of an encoded ML-DSA-44 public key. It does not
++// validate the key.
++func PubkeyToID(pub []byte) ID {
++	return ID(crypto.Keccak256Hash([]byte(idLabel), pub))
++}
++
++// KeyID returns the ID of a node key.
++func KeyID(key *pqsig.PrivateKey) ID {
++	return PubkeyToID(key.PublicKey())
++}
++
++// LoadKey reads a node key file: the 32-byte ML-DSA-44 seed as 64 hex digits,
++// optionally followed by a newline.
++func LoadKey(file string) (*pqsig.PrivateKey, error) {
++	raw, err := os.ReadFile(file)
++	if err != nil {
++		return nil, err
++	}
++	raw = bytes.TrimRight(raw, "\r\n")
++	seed := make([]byte, hex.DecodedLen(len(raw)))
++	if _, err := hex.Decode(seed, raw); err != nil {
++		// Do not wrap err: it quotes a byte of the secret.
++		return nil, errors.New("invalid ML-DSA-44 node key file: not hexadecimal")
++	}
++	return pqsig.NewKeyFromSeed(seed)
++}
++
++// SaveKey writes the key to a new file readable only by its owner. It refuses
++// to overwrite an existing file, because other nodes pin the identity.
++func SaveKey(file string, key *pqsig.PrivateKey) error {
++	f, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
++	if err != nil {
++		return err
++	}
++	if _, err := f.WriteString(hex.EncodeToString(key.Seed()) + "\n"); err != nil {
++		f.Close()
++		return err
++	}
++	return f.Close()
++}
+diff -ruN a/p2p/pqnode/pqnode_test.go b/p2p/pqnode/pqnode_test.go
+--- a/p2p/pqnode/pqnode_test.go	1970-01-01 05:30:00
++++ b/p2p/pqnode/pqnode_test.go	2026-12-16 20:13:22
+@@ -0,0 +1,90 @@
++// Copyright 2026 The Ksarovar Authors
++// This file is part of the go-ethereum library.
++//
++// The go-ethereum library is free software: you can redistribute it and/or modify
++// it under the terms of the GNU Lesser General Public License as published by
++// the Free Software Foundation, either version 3 of the License, or
++// (at your option) any later version.
++//
++// The go-ethereum library is distributed in the hope that it will be useful,
++// but WITHOUT ANY WARRANTY; without even the implied warranty of
++// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
++// GNU Lesser General Public License for more details.
++//
++// You should have received a copy of the GNU Lesser General Public License
++// along with the go-ethereum library. If not, see <http://www.gnu.org/licenses/>.
++
++package pqnode
++
++import (
++	"bytes"
++	"os"
++	"path/filepath"
++	"runtime"
++	"strings"
++	"testing"
++
++	"github.com/ethereum/go-ethereum/common"
++	"github.com/ethereum/go-ethereum/crypto/pqsig"
++)
++
++func TestKeyFile(t *testing.T) {
++	key, err := pqsig.GenerateKey()
++	if err != nil {
++		t.Fatal(err)
++	}
++	file := filepath.Join(t.TempDir(), "key")
++	if err := SaveKey(file, key); err != nil {
++		t.Fatal(err)
++	}
++	loaded, err := LoadKey(file)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if !bytes.Equal(loaded.Seed(), key.Seed()) || KeyID(loaded) != KeyID(key) {
++		t.Fatal("loaded key differs")
++	}
++	if st, err := os.Stat(file); err != nil {
++		t.Fatal(err)
++	} else if runtime.GOOS != "windows" && st.Mode().Perm() != 0600 {
++		t.Fatalf("key file mode %v, want 0600", st.Mode().Perm())
++	}
++	if err := SaveKey(file, key); err == nil {
++		t.Fatal("SaveKey replaced an existing key")
++	}
++	for name, content := range map[string]string{
++		"empty": "", "short": strings.Repeat("ab", 31), "long": strings.Repeat("ab", 33),
++		"odd": strings.Repeat("a", 63), "not hex": strings.Repeat("zz", 32),
++	} {
++		bad := filepath.Join(t.TempDir(), "bad")
++		os.WriteFile(bad, []byte(content), 0600)
++		if _, err := LoadKey(bad); err == nil {
++			t.Errorf("%s key file accepted", name)
++		}
++	}
++}
++
++// The ID is part of the network's public interface (enode URLs, node records).
++// This vector pins its derivation: the all-zero seed.
++func TestIDVector(t *testing.T) {
++	key, err := pqsig.NewKeyFromSeed(make([]byte, pqsig.SeedLength))
++	if err != nil {
++		t.Fatal(err)
++	}
++	id := KeyID(key)
++	if want := "2395f867ecfb318683b8ec5c61da70f3e6cc2f8f5e3bf071cef1f271f750c1e1"; id.String() != want {
++		t.Fatalf("ID = %v, want %v", id, want)
++	}
++	if bytes.HasSuffix(id[:], key.Address().Bytes()) {
++		t.Fatal("node ID and account address must be separated")
++	}
++	parsed, err := ParseID(id.String())
++	if err != nil || parsed != id {
++		t.Fatalf("ParseID: %v %v", parsed, err)
++	}
++	for _, bad := range []string{"", "00", id.String()[:62], id.String() + "00", "0x" + id.String(), common.Bytes2Hex(nil)} {
++		if _, err := ParseID(bad); err == nil {
++			t.Errorf("ParseID accepted %q", bad)
++		}
++	}
++}
+diff -ruN a/p2p/rlpx/identity_ksarovar.go b/p2p/rlpx/identity_ksarovar.go
+--- a/p2p/rlpx/identity_ksarovar.go	1970-01-01 05:30:00
++++ b/p2p/rlpx/identity_ksarovar.go	2026-12-16 20:08:25
+@@ -0,0 +1,267 @@
++// Copyright 2026 The Ksarovar Authors
++// This file is part of the go-ethereum library.
++//
++// The go-ethereum library is free software: you can redistribute it and/or modify
++// it under the terms of the GNU Lesser General Public License as published by
++// the Free Software Foundation, either version 3 of the License, or
++// (at your option) any later version.
++//
++// The go-ethereum library is distributed in the hope that it will be useful,
++// but WITHOUT ANY WARRANTY; without even the implied warranty of
++// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
++// GNU Lesser General Public License for more details.
++//
++// You should have received a copy of the GNU Lesser General Public License
++// along with the go-ethereum library. If not, see <http://www.gnu.org/licenses/>.
++
++// Ksarovar Phase 2b: post-quantum node identities in the RLPx handshake.
++//
++// The RLPx handshake authenticates the peers with their static secp256k1 node
++// keys. An attacker who can break secp256k1 could impersonate a node while a
++// connection is being made. In Phase 2b each node also has an ML-DSA-44 node
++// key (package p2p/pqnode) and proves possession of it in every handshake.
++//
++// An ML-DSA-44 public key and signature (3,732 bytes) do not fit the 2,048-byte
++// handshake messages, so those only announce the 32-byte PQ node IDs. The keys
++// and signatures follow as the first frame in each direction, inside the new
++// encrypted session and before the devp2p Hello. The two frames cross on the
++// wire, so this costs no extra round trip:
++//
++//	auth      initiator -> recipient: ..., ML-KEM-768 encapsulation key, PQ node ID
++//	auth-ack  recipient -> initiator: ..., ML-KEM-768 ciphertext, PQ node ID
++//	proof     both directions:        [ML-DSA-44 public key, signature]
++//
++// The signature covers the role of the signer and the whole handshake:
++//
++//	transcript = keccak256(
++//	    initiator static key || recipient static key ||            secp256k1
++//	    initiator ephemeral key || recipient ephemeral key ||      secp256k1
++//	    keccak256(auth packet) || keccak256(auth-ack packet) ||
++//	    keccak256(ek) || keccak256(ct) ||                          ML-KEM-768
++//	    initiator PQ node ID || recipient PQ node ID ||
++//	    keccak256(binderLabel || hybrid session secret))
++//
++// Every input has a fixed size. Both identities are signed, so a signature is
++// valid for one pair of nodes only; the role keeps a signature from being
++// reflected to its signer; and the fresh keys and the session secret tie it to
++// this one session, so an attacker in the middle, who shares a different secret
++// with each side, cannot forward it.
++//
++// The fields are a compatible extension: a Phase 2a node ignores the PQ node
++// ID, and no proof is exchanged unless both sides announced one. By default a
++// node with an identity refuses a peer without one.
++
++package rlpx
++
++import (
++	"crypto/ecdsa"
++	"errors"
++	"fmt"
++
++	"github.com/ethereum/go-ethereum/crypto"
++	"github.com/ethereum/go-ethereum/crypto/ecies"
++	"github.com/ethereum/go-ethereum/crypto/pqsig"
++	"github.com/ethereum/go-ethereum/p2p/pqnode"
++	"github.com/ethereum/go-ethereum/rlp"
++)
++
++const (
++	// identityContext is the FIPS 204 context string of identity signatures. It
++	// keeps them apart from every other use of ML-DSA keys in Ksarovar.
++	identityContext = "ksarovar/rlpx/identity/v1"
++
++	// binderLabel separates the session binder from the RLPx session keys,
++	// which are derived from the same secret.
++	binderLabel = "ksarovar/rlpx/identity-binder/v1"
++
++	// identityMsg is the message code of the proof frame. It is the last code
++	// of the devp2p base protocol range, which no base protocol message uses.
++	identityMsg = 0x0f
++
++	roleInitiator = "initiator"
++	roleRecipient = "recipient"
++)
++
++var (
++	errNoIdentity    = errors.New("peer did not prove a post-quantum (ML-DSA-44) node identity")
++	errBadIDField    = errors.New("invalid PQ node ID field in handshake message")
++	errBadIDProof    = errors.New("invalid post-quantum identity proof")
++	errIDKeyMismatch = errors.New("post-quantum node key does not match the announced PQ node ID")
++)
++
++// identityState holds the ML-DSA half of the handshake.
++type identityState struct {
++	idKey      *pqsig.PrivateKey // nil: this side has no PQ identity
++	static     *ecdsa.PublicKey  // our static secp256k1 key
++	localID    pqnode.ID
++	remoteID   *pqnode.ID // as announced by the peer; nil if it did not
++	transcript []byte     // set by secrets if both sides announced an ID
++}
++
++// identityProof is the message that proves a PQ node identity.
++type identityProof struct {
++	PublicKey []byte
++	Signature []byte
++
++	// Ignore additional fields (forward compatibility)
++	Rest []rlp.RawValue `rlp:"tail"`
++}
++
++// SetIdentity gives this side of the connection a post-quantum node identity.
++// The peer must then prove its own, unless allowMissing is set. It must be
++// called before Handshake. Without an identity the connection behaves like a
++// Phase 2a node.
++func (c *Conn) SetIdentity(key *pqsig.PrivateKey, allowMissing bool) {
++	c.identity = key
++	c.allowNoIdentity = allowMissing
++}
++
++// PeerIdentity returns the post-quantum node ID that the peer proved to own.
++// It returns false if the handshake did not include a proof.
++func (c *Conn) PeerIdentity() (pqnode.ID, bool) {
++	if c.peerIdentity == nil {
++		return pqnode.ID{}, false
++	}
++	return *c.peerIdentity, true
++}
++
++func (h *identityState) setIdentity(key *pqsig.PrivateKey, static *ecdsa.PublicKey) {
++	if key != nil {
++		h.idKey, h.static, h.localID = key, static, pqnode.KeyID(key)
++	}
++}
++
++// appendIdentity adds our PQ node ID to the extra fields of a handshake message.
++func (h *identityState) appendIdentity(rest []rlp.RawValue) ([]rlp.RawValue, error) {
++	if h.idKey == nil {
++		return rest, nil
++	}
++	field, err := rlp.EncodeToBytes(h.localID)
++	if err != nil {
++		return nil, err
++	}
++	return append(rest, field), nil
++}
++
++// readIdentity reads the peer's PQ node ID, the second extra field of a hybrid
++// handshake message.
++func (h *identityState) readIdentity(rest []rlp.RawValue) error {
++	if len(rest) < 2 {
++		return nil
++	}
++	var id pqnode.ID
++	if err := rlp.DecodeBytes(rest[1], &id); err != nil {
++		return errBadIDField
++	}
++	h.remoteID = &id
++	return nil
++}
++
++// provesIdentity reports whether both sides announced a PQ node ID, so that
++// the proofs are exchanged.
++func (h *handshakeState) provesIdentity() bool {
++	return h.hybrid() && h.idKey != nil && h.remoteID != nil
++}
++
++// setTranscript computes the hash that both sides sign. secret is the hybrid
++// session secret.
++func (h *handshakeState) setTranscript(auth, authResp, secret []byte) {
++	if !h.provesIdentity() {
++		return
++	}
++	var (
++		initStatic, respStatic = exportPubkey(h.remote), exportPubkey(ecies.ImportECDSAPublic(h.static))
++		initEph, respEph       = exportPubkey(h.remoteRandomPub), exportPubkey(&h.randomPrivKey.PublicKey)
++		initID, respID         = *h.remoteID, h.localID
++	)
++	if h.initiator {
++		initStatic, respStatic = respStatic, initStatic
++		initEph, respEph = respEph, initEph
++		initID, respID = respID, initID
++	}
++	h.transcript = crypto.Keccak256(
++		initStatic, respStatic,
++		initEph, respEph,
++		crypto.Keccak256(auth), crypto.Keccak256(authResp),
++		crypto.Keccak256(h.kemEncapKey), crypto.Keccak256(h.kemCiphertext),
++		initID[:], respID[:],
++		crypto.Keccak256([]byte(binderLabel), secret),
++	)
++}
++
++// identityMessage is the message signed by the side with the given role.
++func identityMessage(role string, transcript []byte) []byte {
++	return append([]byte(role), transcript...)
++}
++
++// makeProof signs the transcript with our node key.
++func (h *handshakeState) makeProof() ([]byte, error) {
++	role := roleRecipient
++	if h.initiator {
++		role = roleInitiator
++	}
++	sig, err := h.idKey.Sign(identityMessage(role, h.transcript), identityContext)
++	if err != nil {
++		return nil, err
++	}
++	return rlp.EncodeToBytes(&identityProof{PublicKey: h.idKey.PublicKey(), Signature: sig})
++}
++
++// checkProof verifies the peer's proof against the PQ node ID it announced.
++func (h *handshakeState) checkProof(data []byte) error {
++	var proof identityProof
++	if err := rlp.DecodeBytes(data, &proof); err != nil {
++		return errBadIDProof
++	}
++	if pqnode.PubkeyToID(proof.PublicKey) != *h.remoteID {
++		return errIDKeyMismatch
++	}
++	role := roleInitiator
++	if h.initiator {
++		role = roleRecipient
++	}
++	if err := pqsig.Verify(proof.PublicKey, identityMessage(role, h.transcript), proof.Signature, identityContext); err != nil {
++		return fmt.Errorf("%w: %v", errBadIDProof, err)
++	}
++	return nil
++}
++
++// proveIdentity exchanges and checks the identity proofs. It runs after the
++// session keys are set up and before any other message.
++func (c *Conn) proveIdentity(h *handshakeState) error {
++	if !h.provesIdentity() {
++		if c.identity != nil && h.hybrid() && !c.allowNoIdentity {
++			return errNoIdentity
++		}
++		// Either we have no identity, or the peer is accepted without one. A
++		// peer without ML-KEM only gets here if SetAllowClassical is on.
++		return nil
++	}
++	proof, err := h.makeProof()
++	if err != nil {
++		return err
++	}
++	// Both sides write first, so the write must not block the read.
++	werr := make(chan error, 1)
++	go func() {
++		_, err := c.Write(identityMsg, proof)
++		werr <- err
++	}()
++	code, data, _, rerr := c.Read()
++	if rerr == nil {
++		if code != identityMsg {
++			rerr = fmt.Errorf("%w: unexpected message code %d", errBadIDProof, code)
++		} else {
++			rerr = h.checkProof(data)
++		}
++	}
++	err = <-werr
++	if rerr != nil {
++		return rerr
++	}
++	if err != nil {
++		return err
++	}
++	c.peerIdentity = h.remoteID
++	return nil
++}
+diff -ruN a/p2p/rlpx/identity_ksarovar_test.go b/p2p/rlpx/identity_ksarovar_test.go
+--- a/p2p/rlpx/identity_ksarovar_test.go	1970-01-01 05:30:00
++++ b/p2p/rlpx/identity_ksarovar_test.go	2026-12-16 20:13:08
+@@ -0,0 +1,479 @@
++// Copyright 2026 The Ksarovar Authors
++// This file is part of the go-ethereum library.
++//
++// The go-ethereum library is free software: you can redistribute it and/or modify
++// it under the terms of the GNU Lesser General Public License as published by
++// the Free Software Foundation, either version 3 of the License, or
++// (at your option) any later version.
++//
++// The go-ethereum library is distributed in the hope that it will be useful,
++// but WITHOUT ANY WARRANTY; without even the implied warranty of
++// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
++// GNU Lesser General Public License for more details.
++//
++// You should have received a copy of the GNU Lesser General Public License
++// along with the go-ethereum library. If not, see <http://www.gnu.org/licenses/>.
++
++package rlpx
++
++import (
++	"crypto/ecdsa"
++	"errors"
++	"net"
++	"testing"
++	"time"
++
++	"github.com/ethereum/go-ethereum/crypto/ecies"
++	"github.com/ethereum/go-ethereum/crypto/pqsig"
++	"github.com/ethereum/go-ethereum/p2p/pqnode"
++	"github.com/ethereum/go-ethereum/rlp"
++)
++
++func newPQKey(t testing.TB) *pqsig.PrivateKey {
++	t.Helper()
++	key, err := pqsig.GenerateKey()
++	if err != nil {
++		t.Fatal(err)
++	}
++	return key
++}
++
++type hsResult struct {
++	conn *Conn
++	pub  *ecdsa.PublicKey
++	err  error
++}
++
++// handshakePair runs Handshake on both ends of a TCP connection. Each end is
++// closed if its handshake fails, as the p2p server does.
++func handshakePair(t *testing.T, initKey, respKey *ecdsa.PrivateKey, setup func(init, resp *Conn)) (init, resp hsResult) {
++	t.Helper()
++	ln, err := net.Listen("tcp", "127.0.0.1:0")
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer ln.Close()
++	fd1, err := net.Dial("tcp", ln.Addr().String())
++	if err != nil {
++		t.Fatal(err)
++	}
++	fd2, err := ln.Accept()
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() { fd1.Close(); fd2.Close() })
++	init.conn, resp.conn = NewConn(fd1, &respKey.PublicKey), NewConn(fd2, nil)
++	setup(init.conn, resp.conn)
++
++	run := func(r *hsResult, key *ecdsa.PrivateKey) {
++		r.conn.SetDeadline(time.Now().Add(5 * time.Second))
++		if r.pub, r.err = r.conn.Handshake(key); r.err != nil {
++			r.conn.Close()
++		}
++	}
++	done := make(chan struct{})
++	go func() { run(&resp, respKey); close(done) }()
++	run(&init, initKey)
++	<-done
++	return init, resp
++}
++
++func TestIdentityHandshake(t *testing.T) {
++	pq1, pq2 := newPQKey(t), newPQKey(t)
++	init, resp := handshakePair(t, newkey(), newkey(), func(i, r *Conn) {
++		i.SetIdentity(pq1, false)
++		r.SetIdentity(pq2, false)
++	})
++	if init.err != nil || resp.err != nil {
++		t.Fatalf("handshake failed: initiator %v, recipient %v", init.err, resp.err)
++	}
++	if id, ok := init.conn.PeerIdentity(); !ok || id != pqnode.KeyID(pq2) {
++		t.Fatalf("initiator: wrong peer identity %v %v", id, ok)
++	}
++	if id, ok := resp.conn.PeerIdentity(); !ok || id != pqnode.KeyID(pq1) {
++		t.Fatalf("recipient: wrong peer identity %v %v", id, ok)
++	}
++	// The session works after the proofs, in both directions.
++	checkMsgReadWrite(t, init.conn, resp.conn, 0, []byte("hello"))
++	checkMsgReadWrite(t, resp.conn, init.conn, 0, []byte("hello back"))
++}
++
++// A peer without an identity (Phase 2a) is refused unless it is allowed, on
++// either side of the connection. The peer itself is not affected by the new
++// handshake field.
++func TestIdentityMissing(t *testing.T) {
++	for _, allow := range []bool{false, true} {
++		for _, newSide := range []string{"initiator", "recipient"} {
++			init, resp := handshakePair(t, newkey(), newkey(), func(i, r *Conn) {
++				if newSide == "initiator" {
++					i.SetIdentity(newPQKey(t), allow)
++				} else {
++					r.SetIdentity(newPQKey(t), allow)
++				}
++			})
++			upgraded, old := init, resp
++			if newSide == "recipient" {
++				upgraded, old = resp, init
++			}
++			if old.err != nil {
++				t.Fatalf("%s allow=%v: Phase 2a side failed: %v", newSide, allow, old.err)
++			}
++			if !allow {
++				if !errors.Is(upgraded.err, errNoIdentity) {
++					t.Fatalf("%s: want errNoIdentity, got %v", newSide, upgraded.err)
++				}
++				continue
++			}
++			if upgraded.err != nil {
++				t.Fatalf("%s allow=true: %v", newSide, upgraded.err)
++			}
++			if _, ok := upgraded.conn.PeerIdentity(); ok {
++				t.Fatalf("%s: identity reported for a peer that proved none", newSide)
++			}
++			if !upgraded.conn.PostQuantum() {
++				t.Fatalf("%s: session is not hybrid", newSide)
++			}
++			checkMsgReadWrite(t, old.conn, upgraded.conn, 3, []byte("rolling upgrade"))
++			checkMsgReadWrite(t, upgraded.conn, old.conn, 4, []byte("rolling upgrade"))
++		}
++	}
++}
++
++// --rlpx.allowclassical still admits peers without ML-KEM, which cannot prove
++// an identity either.
++func TestIdentityClassicalPeer(t *testing.T) {
++	for _, allow := range []bool{false, true} {
++		conn1, conn2 := net.Pipe()
++		key1, key2 := newkey(), newkey()
++		recipient := NewConn(conn2, nil)
++		recipient.SetAllowClassical(allow)
++		recipient.SetIdentity(newPQKey(t), false)
++		errc := make(chan error, 1)
++		go func() { _, err := recipient.Handshake(key2); errc <- err }()
++		if _, _, err := classicalInitiator(conn1, key1, &key2.PublicKey); err != nil {
++			t.Fatal(err)
++		}
++		err := <-errc
++		if allow && err != nil {
++			t.Fatalf("classical peer refused with allowclassical: %v", err)
++		}
++		if !allow && !errors.Is(err, errClassicalPeer) {
++			t.Fatalf("want errClassicalPeer, got %v", err)
++		}
++		conn1.Close()
++		conn2.Close()
++	}
++}
++
++// identityStates runs the handshake messages without a network and returns both
++// states with their transcripts set.
++func identityStates(t *testing.T, initKey, respKey *ecdsa.PrivateKey, initPQ, respPQ *pqsig.PrivateKey) (init, resp *handshakeState) {
++	t.Helper()
++	init = &handshakeState{initiator: true, remote: ecies.ImportECDSAPublic(&respKey.PublicKey)}
++	init.setIdentity(initPQ, &initKey.PublicKey)
++	resp = new(handshakeState)
++	resp.setIdentity(respPQ, &respKey.PublicKey)
++
++	auth, err := init.makeAuthMsg(initKey)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err := resp.handleAuthMsg(auth, respKey); err != nil {
++		t.Fatal(err)
++	}
++	ack, err := resp.makeAuthResp()
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err := init.handleAuthResp(ack); err != nil {
++		t.Fatal(err)
++	}
++	authPacket, _ := rlp.EncodeToBytes(auth)
++	ackPacket, _ := rlp.EncodeToBytes(ack)
++	for _, h := range []*handshakeState{init, resp} {
++		if _, err := h.secrets(authPacket, ackPacket); err != nil {
++			t.Fatal(err)
++		}
++		if len(h.transcript) != 32 {
++			t.Fatal("transcript not set")
++		}
++	}
++	return init, resp
++}
++
++func mustProof(t *testing.T, h *handshakeState) []byte {
++	t.Helper()
++	proof, err := h.makeProof()
++	if err != nil {
++		t.Fatal(err)
++	}
++	return proof
++}
++
++// An attacker who knows both secp256k1 node keys (a broken curve) sits between
++// two nodes, runs a handshake with each and forwards their genuine proofs. The
++// nodes must notice, because the proofs sign different sessions.
++func TestIdentityManInTheMiddle(t *testing.T) {
++	key1, key2 := newkey(), newkey()
++	pq1, pq2, pqAttacker := newPQKey(t), newPQKey(t), newPQKey(t)
++
++	// node1 <-> attacker posing as node2; attacker posing as node1 <-> node2.
++	node1, fake2 := identityStates(t, key1, key2, pq1, pqAttacker)
++	fake1, node2 := identityStates(t, key1, key2, pqAttacker, pq2)
++
++	// The attacker announces the victims' IDs instead of its own. Give it the
++	// best case: both transcripts are computed over the announced IDs.
++	id1, id2 := pqnode.KeyID(pq1), pqnode.KeyID(pq2)
++	node1.remoteID, fake2.localID = &id2, id2
++	node2.remoteID, fake1.localID = &id1, id1
++	secret1, secret2 := []byte("secret shared with node1"), []byte("secret shared with node2")
++	for _, h := range []*handshakeState{node1, fake2} {
++		h.setTranscript(nil, nil, secret1)
++	}
++	for _, h := range []*handshakeState{node2, fake1} {
++		h.setTranscript(nil, nil, secret2)
++	}
++	if err := node1.checkProof(mustProof(t, node2)); !errors.Is(err, errBadIDProof) {
++		t.Fatalf("node1 accepted node2's proof from another session: %v", err)
++	}
++	if err := node2.checkProof(mustProof(t, node1)); !errors.Is(err, errBadIDProof) {
++		t.Fatalf("node2 accepted node1's proof from another session: %v", err)
++	}
++	// Signing with its own key does not help either.
++	if err := node1.checkProof(mustProof(t, fake2)); !errors.Is(err, errIDKeyMismatch) {
++		t.Fatalf("node1 accepted the attacker's key for node2's ID: %v", err)
++	}
++}
++
++func TestIdentityProofChecks(t *testing.T) {
++	pq1, pq2 := newPQKey(t), newPQKey(t)
++	init, resp := identityStates(t, newkey(), newkey(), pq1, pq2)
++	if string(init.transcript) != string(resp.transcript) {
++		t.Fatal("the two sides computed different transcripts")
++	}
++	good := mustProof(t, init)
++	if err := resp.checkProof(good); err != nil {
++		t.Fatalf("valid proof refused: %v", err)
++	}
++	if err := init.checkProof(mustProof(t, resp)); err != nil {
++		t.Fatalf("valid proof refused: %v", err)
++	}
++
++	encode := func(pub, sig []byte) []byte {
++		b, err := rlp.EncodeToBytes(&identityProof{PublicKey: pub, Signature: sig})
++		if err != nil {
++			t.Fatal(err)
++		}
++		return b
++	}
++	sign := func(key *pqsig.PrivateKey, role, ctx string) []byte {
++		sig, err := key.Sign(identityMessage(role, resp.transcript), ctx)
++		if err != nil {
++			t.Fatal(err)
++		}
++		return sig
++	}
++	var proof identityProof
++	if err := rlp.DecodeBytes(good, &proof); err != nil {
++		t.Fatal(err)
++	}
++	flipped := append([]byte(nil), proof.Signature...)
++	flipped[100] ^= 1
++	attacker := newPQKey(t)
++	for name, test := range map[string]struct {
++		data []byte
++		want error
++	}{
++		"empty":                {nil, errBadIDProof},
++		"not rlp":              {[]byte{0xff, 0xff}, errBadIDProof},
++		"trailing data":        {append(append([]byte(nil), good...), 0x80), errBadIDProof},
++		"other key":            {encode(attacker.PublicKey(), sign(attacker, roleInitiator, identityContext)), errIDKeyMismatch},
++		"stolen public key":    {encode(pq1.PublicKey(), sign(attacker, roleInitiator, identityContext)), errBadIDProof},
++		"modified signature":   {encode(pq1.PublicKey(), flipped), errBadIDProof},
++		"no signature":         {encode(pq1.PublicKey(), nil), errBadIDProof},
++		"wrong role":           {encode(pq1.PublicKey(), sign(pq1, roleRecipient, identityContext)), errBadIDProof},
++		"transaction context":  {encode(pq1.PublicKey(), sign(pq1, roleInitiator, pqsig.TxContext)), errBadIDProof},
++		"empty context":        {encode(pq1.PublicKey(), sign(pq1, roleInitiator, "")), errBadIDProof},
++		"reflected own proof":  {mustProof(t, resp), errIDKeyMismatch},
++		"truncated public key": {encode(pq1.PublicKey()[:1311], proof.Signature), errIDKeyMismatch},
++	} {
++		if err := resp.checkProof(test.data); !errors.Is(err, test.want) {
++			t.Errorf("%s: want %q, got %v", name, test.want, err)
++		}
++	}
++
++	// A node that connects to its own identity key cannot be fooled by its
++	// reflected signature: the role differs.
++	self1, self2 := identityStates(t, newkey(), newkey(), pq1, pq1)
++	if err := self1.checkProof(mustProof(t, self1)); !errors.Is(err, errBadIDProof) {
++		t.Fatalf("reflected signature accepted: %v", err)
++	}
++	if err := self1.checkProof(mustProof(t, self2)); err != nil {
++		t.Fatal(err)
++	}
++}
++
++// Every input of the transcript changes it.
++func TestIdentityTranscriptBinding(t *testing.T) {
++	pq1, pq2 := newPQKey(t), newPQKey(t)
++	init, _ := identityStates(t, newkey(), newkey(), pq1, pq2)
++	auth, ack, secret := []byte("auth"), []byte("ack"), []byte("secret")
++	compute := func(h handshakeState, auth, ack, secret []byte) string {
++		h.setTranscript(auth, ack, secret)
++		return string(h.transcript)
++	}
++	base := compute(*init, auth, ack, secret)
++	if compute(*init, auth, ack, secret) != base {
++		t.Fatal("transcript is not deterministic")
++	}
++	otherID := pqnode.ID{1}
++	for name, got := range map[string]string{
++		"auth packet": compute(*init, []byte("autH"), ack, secret),
++		"ack packet":  compute(*init, auth, []byte("acK"), secret),
++		"secret":      compute(*init, auth, ack, []byte("secreT")),
++		"static key": func() string {
++			h := *init
++			h.static = &newkey().PublicKey
++			return compute(h, auth, ack, secret)
++		}(),
++		"remote static key": func() string {
++			h := *init
++			h.remote = ecies.ImportECDSAPublic(&newkey().PublicKey)
++			return compute(h, auth, ack, secret)
++		}(),
++		"ephemeral key": func() string {
++			h := *init
++			h.randomPrivKey = ecies.ImportECDSA(newkey())
++			return compute(h, auth, ack, secret)
++		}(),
++		"remote ephemeral key": func() string {
++			h := *init
++			h.remoteRandomPub = ecies.ImportECDSAPublic(&newkey().PublicKey)
++			return compute(h, auth, ack, secret)
++		}(),
++		"encapsulation key": func() string {
++			h := *init
++			h.kemEncapKey = []byte("ek")
++			return compute(h, auth, ack, secret)
++		}(),
++		"ciphertext": func() string {
++			h := *init
++			h.kemCiphertext = []byte("ct")
++			return compute(h, auth, ack, secret)
++		}(),
++		"local ID": func() string {
++			h := *init
++			h.localID = otherID
++			return compute(h, auth, ack, secret)
++		}(),
++		"remote ID": func() string {
++			h := *init
++			h.remoteID = &otherID
++			return compute(h, auth, ack, secret)
++		}(),
++	} {
++		if got == base {
++			t.Errorf("transcript does not cover the %s", name)
++		}
++	}
++}
++
++// A malformed PQ node ID is an error, not a handshake without identity.
++func TestIdentityMalformedField(t *testing.T) {
++	key1, key2 := newkey(), newkey()
++	short, _ := rlp.EncodeToBytes(make([]byte, 31))
++	long, _ := rlp.EncodeToBytes(make([]byte, 33))
++	for name, field := range map[string]rlp.RawValue{"short": short, "long": long, "list": {0xc0}, "empty": {0x80}} {
++		init := handshakeState{initiator: true, remote: ecies.ImportECDSAPublic(&key2.PublicKey)}
++		init.setIdentity(newPQKey(t), &key1.PublicKey)
++		auth, err := init.makeAuthMsg(key1)
++		if err != nil {
++			t.Fatal(err)
++		}
++		good := auth.Rest[1]
++		auth.Rest[1] = field
++		var resp handshakeState
++		resp.setIdentity(newPQKey(t), &key2.PublicKey)
++		if err := resp.handleAuthMsg(auth, key2); !errors.Is(err, errBadIDField) {
++			t.Errorf("auth, %s: want errBadIDField, got %v", name, err)
++		}
++
++		auth.Rest[1] = good
++		resp = handshakeState{}
++		resp.setIdentity(newPQKey(t), &key2.PublicKey)
++		if err := resp.handleAuthMsg(auth, key2); err != nil {
++			t.Fatal(err)
++		}
++		ack, err := resp.makeAuthResp()
++		if err != nil {
++			t.Fatal(err)
++		}
++		ack.Rest[1] = field
++		if err := init.handleAuthResp(ack); !errors.Is(err, errBadIDField) {
++			t.Errorf("auth-ack, %s: want errBadIDField, got %v", name, err)
++		}
++	}
++}
++
++// With the PQ node ID, the handshake messages still fit the 2048-byte limit of
++// every RLPx implementation, even with maximum padding.
++func TestIdentityMessageSize(t *testing.T) {
++	key1, key2 := newkey(), newkey()
++	init := handshakeState{initiator: true, remote: ecies.ImportECDSAPublic(&key2.PublicKey)}
++	init.setIdentity(newPQKey(t), &key1.PublicKey)
++	auth, err := init.makeAuthMsg(key1)
++	if err != nil {
++		t.Fatal(err)
++	}
++	var resp handshakeState
++	resp.setIdentity(newPQKey(t), &key2.PublicKey)
++	if err := resp.handleAuthMsg(auth, key2); err != nil {
++		t.Fatal(err)
++	}
++	ack, err := resp.makeAuthResp()
++	if err != nil {
++		t.Fatal(err)
++	}
++	const maxPadding = 199
++	for name, msg := range map[string]interface{}{"auth": auth, "auth-ack": ack} {
++		enc, err := rlp.EncodeToBytes(msg)
++		if err != nil {
++			t.Fatal(err)
++		}
++		size := len(enc) + maxPadding + eciesOverhead
++		if size > 2048 {
++			t.Errorf("%s: worst-case size %d exceeds 2048", name, size)
++		}
++		t.Logf("%s: worst-case size %d bytes", name, size)
++	}
++}
++
++func BenchmarkIdentityHandshake(b *testing.B) {
++	for _, withID := range []bool{false, true} {
++		name := "2a"
++		if withID {
++			name = "2b"
++		}
++		b.Run(name, func(b *testing.B) {
++			key1, key2, pq1, pq2 := newkey(), newkey(), newPQKey(b), newPQKey(b)
++			for i := 0; i < b.N; i++ {
++				fd1, fd2 := net.Pipe()
++				c1, c2 := NewConn(fd1, &key2.PublicKey), NewConn(fd2, nil)
++				if withID {
++					c1.SetIdentity(pq1, false)
++					c2.SetIdentity(pq2, false)
++				}
++				errc := make(chan error, 1)
++				go func() { _, err := c2.Handshake(key2); errc <- err }()
++				if _, err := c1.Handshake(key1); err != nil {
++					b.Fatal(err)
++				}
++				if err := <-errc; err != nil {
++					b.Fatal(err)
++				}
++				fd1.Close()
++				fd2.Close()
++			}
++		})
++	}
++}
 diff -ruN a/p2p/rlpx/rlpx.go b/p2p/rlpx/rlpx.go
 --- a/p2p/rlpx/rlpx.go	2026-12-03 09:41:42
-+++ b/p2p/rlpx/rlpx.go	2026-12-12 15:21:04
-@@ -56,6 +56,10 @@
++++ b/p2p/rlpx/rlpx.go	2026-12-16 20:08:25
+@@ -37,6 +37,8 @@
+ 	"github.com/ethereum/go-ethereum/crypto"
+ 	"github.com/ethereum/go-ethereum/crypto/ecies"
+ 	"github.com/ethereum/go-ethereum/crypto/keccak"
++	"github.com/ethereum/go-ethereum/crypto/pqsig"
++	"github.com/ethereum/go-ethereum/p2p/pqnode"
+ 	"github.com/ethereum/go-ethereum/rlp"
+ 	"github.com/golang/snappy"
+ )
+@@ -56,6 +58,15 @@
  	// Compression is enabled if they are non-nil.
  	snappyReadBuffer  []byte
  	snappyWriteBuffer []byte
@@ -2863,10 +5101,23 @@ diff -ruN a/p2p/rlpx/rlpx.go b/p2p/rlpx/rlpx.go
 +	// Ksarovar: hybrid post-quantum handshake policy and result.
 +	allowClassical bool
 +	postQuantum    bool
++
++	// Ksarovar: post-quantum node identities, see SetIdentity.
++	identity        *pqsig.PrivateKey
++	allowNoIdentity bool
++	peerIdentity    *pqnode.ID
  }
  
  // sessionState contains the session keys.
-@@ -311,6 +315,10 @@
+@@ -303,6 +314,7 @@
+ 		err error
+ 		h   handshakeState
+ 	)
++	h.setIdentity(c.identity, &prv.PublicKey)
+ 	if c.dialDest != nil {
+ 		sec, err = h.runInitiator(c.conn, prv, c.dialDest)
+ 	} else {
+@@ -311,10 +323,17 @@
  	if err != nil {
  		return nil, err
  	}
@@ -2877,15 +5128,24 @@ diff -ruN a/p2p/rlpx/rlpx.go b/p2p/rlpx/rlpx.go
  	c.InitWithSecrets(sec)
  	c.session.rbuf = h.rbuf
  	c.session.wbuf = h.wbuf
-@@ -381,6 +389,7 @@
+-	return sec.remote, err
++	if err := c.proveIdentity(&h); err != nil {
++		return nil, err
++	}
++	return sec.remote, nil
+ }
+ 
+ // InitWithSecrets injects connection secrets as if a handshake had
+@@ -381,6 +400,8 @@
  	initNonce, respNonce []byte            // nonce
  	randomPrivKey        *ecies.PrivateKey // ecdhe-random
  	remoteRandomPub      *ecies.PublicKey  // ecdhe-random-pubk
 +	hybridState                            // Ksarovar: ML-KEM-768 half
++	identityState                          // Ksarovar: ML-DSA-44 node identities
  
  	rbuf readBuffer
  	wbuf writeBuffer
-@@ -465,7 +474,7 @@
+@@ -465,7 +486,7 @@
  		return err
  	}
  	h.remoteRandomPub, _ = importPublicKey(remoteRandomPub)
@@ -2894,15 +5154,16 @@ diff -ruN a/p2p/rlpx/rlpx.go b/p2p/rlpx/rlpx.go
  }
  
  // secrets is called after the handshake is completed.
-@@ -475,6 +484,7 @@
+@@ -475,6 +496,8 @@
  	if err != nil {
  		return Secrets{}, err
  	}
 +	ecdheSecret = h.hybridSecret(ecdheSecret)
++	h.setTranscript(auth, authResp, ecdheSecret)
  
  	// derive base secrets from ephemeral key agreement
  	sharedSecret := crypto.Keccak256(ecdheSecret, crypto.Keccak256(h.respNonce, h.initNonce))
-@@ -570,13 +580,19 @@
+@@ -570,13 +593,19 @@
  	copy(msg.InitiatorPubkey[:], crypto.FromECDSAPub(&prv.PublicKey)[1:])
  	copy(msg.Nonce[:], h.initNonce)
  	msg.Version = 4
@@ -2923,7 +5184,7 @@ diff -ruN a/p2p/rlpx/rlpx.go b/p2p/rlpx/rlpx.go
  }
  
  func (h *handshakeState) makeAuthResp() (msg *authRespV4, err error) {
-@@ -590,6 +606,9 @@
+@@ -590,6 +619,9 @@
  	copy(msg.Nonce[:], h.respNonce)
  	copy(msg.RandomPubkey[:], exportPubkey(&h.randomPrivKey.PublicKey))
  	msg.Version = 4
@@ -2935,8 +5196,8 @@ diff -ruN a/p2p/rlpx/rlpx.go b/p2p/rlpx/rlpx.go
  
 diff -ruN a/p2p/rlpx/rlpx_ksarovar.go b/p2p/rlpx/rlpx_ksarovar.go
 --- a/p2p/rlpx/rlpx_ksarovar.go	1970-01-01 05:30:00
-+++ b/p2p/rlpx/rlpx_ksarovar.go	2026-12-12 15:20:52
-@@ -0,0 +1,177 @@
++++ b/p2p/rlpx/rlpx_ksarovar.go	2026-12-16 20:08:25
+@@ -0,0 +1,182 @@
 +// Copyright 2026 The Ksarovar Authors
 +// This file is part of the go-ethereum library.
 +//
@@ -2976,8 +5237,8 @@ diff -ruN a/p2p/rlpx/rlpx_ksarovar.go b/p2p/rlpx/rlpx_ksarovar.go
 +// exchange. Conn.SetAllowClassical (geth flag --rlpx.allowclassical) accepts
 +// such peers, for a rolling upgrade only.
 +//
-+// Node identities (the static secp256k1 node key, ENR and discovery) are not
-+// changed here; post-quantum node identities are Phase 2b.
++// This file does not change who the peers are: the post-quantum node identities
++// of Phase 2b are in identity_ksarovar.go.
 +
 +package rlpx
 +
@@ -3042,8 +5303,8 @@ diff -ruN a/p2p/rlpx/rlpx_ksarovar.go b/p2p/rlpx/rlpx_ksarovar.go
 +	}
 +	h.kemKey, h.kemEncapKey = dk, ek
 +	msg.Version = hybridVersion
-+	msg.Rest = []rlp.RawValue{field}
-+	return nil
++	msg.Rest, err = h.appendIdentity([]rlp.RawValue{field})
++	return err
 +}
 +
 +// handleHybridAuth runs on the recipient. If the initiator offered an
@@ -3063,7 +5324,7 @@ diff -ruN a/p2p/rlpx/rlpx_ksarovar.go b/p2p/rlpx/rlpx_ksarovar.go
 +	}
 +	h.kemEncapKey = ekBytes
 +	h.kemSecret, h.kemCiphertext = ek.Encapsulate()
-+	return nil
++	return h.readIdentity(msg.Rest)
 +}
 +
 +// answerHybrid attaches the ML-KEM ciphertext to the auth-ack, if the
@@ -3077,8 +5338,13 @@ diff -ruN a/p2p/rlpx/rlpx_ksarovar.go b/p2p/rlpx/rlpx_ksarovar.go
 +		return err
 +	}
 +	msg.Version = hybridVersion
-+	msg.Rest = []rlp.RawValue{field}
-+	return nil
++	if h.remoteID == nil {
++		// The initiator announced no PQ node ID, so it will not read a proof.
++		msg.Rest = []rlp.RawValue{field}
++		return nil
++	}
++	msg.Rest, err = h.appendIdentity([]rlp.RawValue{field})
++	return err
 +}
 +
 +// handleHybridResp runs on the initiator and decapsulates the recipient's
@@ -3096,7 +5362,7 @@ diff -ruN a/p2p/rlpx/rlpx_ksarovar.go b/p2p/rlpx/rlpx_ksarovar.go
 +		return errBadKEMField
 +	}
 +	h.kemCiphertext, h.kemSecret = ct, secret
-+	return nil
++	return h.readIdentity(msg.Rest)
 +}
 +
 +// hybridSecret mixes the ML-KEM shared secret into the ECDH secret. For a
@@ -3418,21 +5684,112 @@ diff -ruN a/p2p/rlpx/rlpx_ksarovar_test.go b/p2p/rlpx/rlpx_ksarovar_test.go
 +}
 diff -ruN a/p2p/server.go b/p2p/server.go
 --- a/p2p/server.go	2026-12-03 09:41:42
-+++ b/p2p/server.go	2026-12-12 15:21:19
-@@ -374,7 +374,12 @@
++++ b/p2p/server.go	2026-12-16 20:09:38
+@@ -38,6 +38,7 @@
+ 	"github.com/ethereum/go-ethereum/p2p/enode"
+ 	"github.com/ethereum/go-ethereum/p2p/enr"
+ 	"github.com/ethereum/go-ethereum/p2p/netutil"
++	"github.com/ethereum/go-ethereum/p2p/pqnode"
+ 	"github.com/ethereum/go-ethereum/p2p/quic"
+ )
+ 
+@@ -101,6 +102,7 @@
+ 	discv5    *discover.UDPv5
+ 	discmix   *enode.FairMix
+ 	dialsched *dialScheduler
++	pins      identityPins // Ksarovar: post-quantum identities of configured peers
+ 
+ 	// This is read by the NAT port mapping loop.
+ 	portMappingRegister chan *portMapping
+@@ -248,6 +250,8 @@
+ // the server will connect to the node. If the connection fails for any reason, the server
+ // will attempt to reconnect the peer.
+ func (srv *Server) AddPeer(node *enode.Node) {
++	srv.pins.pinStatic(node)
++	srv.enforcePins(node.ID())
+ 	srv.dialsched.addStatic(node)
+ }
+ 
+@@ -264,6 +268,7 @@
+ 	// Disconnect the peer on the main loop.
+ 	srv.doPeerOp(func(peers map[enode.ID]*Peer) {
+ 		srv.dialsched.removeStatic(node)
++		srv.pins.unpinStatic(node.ID())
+ 		if peer := peers[node.ID()]; peer != nil {
+ 			ch = make(chan *PeerEvent, 1)
+ 			sub = srv.peerFeed.Subscribe(ch)
+@@ -284,6 +289,8 @@
+ // AddTrustedPeer adds the given node to a reserved trusted list which allows the
+ // node to always connect, even if the slot are full.
+ func (srv *Server) AddTrustedPeer(node *enode.Node) {
++	srv.pins.pinTrusted(node)
++	srv.enforcePins(node.ID())
+ 	select {
+ 	case srv.addtrusted <- node:
+ 	case <-srv.quit:
+@@ -292,6 +299,7 @@
+ 
+ // RemoveTrustedPeer removes the given node from the trusted peer set.
+ func (srv *Server) RemoveTrustedPeer(node *enode.Node) {
++	srv.pins.unpinTrusted(node.ID())
+ 	select {
+ 	case srv.removetrusted <- node:
+ 	case <-srv.quit:
+@@ -373,8 +381,18 @@
+ 	if srv.PrivateKey == nil {
  		return errors.New("Server.PrivateKey must be set to a non-nil key")
  	}
++	if err := srv.setupIdentity(); err != nil {
++		return err
++	}
  	if srv.newTransport == nil {
 -		srv.newTransport = newRLPX
 +		allowClassical := srv.AllowClassicalHandshake
++		pqKey, allowClassicalID := srv.PQPrivateKey, srv.AllowClassicalIdentity
 +		srv.newTransport = func(fd net.Conn, dialDest *ecdsa.PublicKey) transport {
 +			t := newRLPX(fd, dialDest).(*rlpxTransport)
 +			t.conn.SetAllowClassical(allowClassical)
++			t.conn.SetIdentity(pqKey, allowClassicalID)
 +			return t
 +		}
  	}
  	if srv.listenFunc == nil {
  		srv.listenFunc = net.Listen
+@@ -423,6 +441,7 @@
+ 	srv.nodedb = db
+ 	srv.localnode = enode.NewLocalNode(db, srv.PrivateKey)
+ 	srv.localnode.SetFallbackIP(net.IP{127, 0, 0, 1})
++	srv.localnode.Set(pqnode.KeyID(srv.PQPrivateKey)) // Ksarovar: post-quantum identity
+ 	// TODO: check conflicts
+ 	for _, p := range srv.Protocols {
+ 		for _, e := range p.Attributes {
+@@ -826,6 +845,10 @@
+ }
+ 
+ func (srv *Server) postHandshakeChecks(peers map[enode.ID]*Peer, inboundCount, browserCount int, browserIPs map[netip.Addr]int, c *conn) error {
++	// Ksarovar: a known node must prove its post-quantum identity.
++	if err := srv.checkIdentity(c); err != nil {
++		return err
++	}
+ 	// Browsers are limited by a separate MaxBrowserPeers budget and do not count
+ 	// against MaxPeers or MaxInboundConns.
+ 	switch {
+diff -ruN a/p2p/transport.go b/p2p/transport.go
+--- a/p2p/transport.go	2026-12-03 09:41:42
++++ b/p2p/transport.go	2026-12-16 20:09:29
+@@ -135,7 +135,11 @@
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	return nodeFromConn(pubkey, t.fd), nil
++	n := nodeFromConn(pubkey, t.fd)
++	if pqid, ok := t.conn.PeerIdentity(); ok { // Ksarovar
++		n = enode.NewV4PQ(pubkey, n.IP(), n.TCP(), n.UDP(), pqid)
++	}
++	return n, nil
+ }
+ 
+ func nodeFromConn(pubkey *ecdsa.PublicKey, conn net.Conn) *enode.Node {
 diff -ruN a/params/chainspecs/ksarovar.json b/params/chainspecs/ksarovar.json
 --- a/params/chainspecs/ksarovar.json	1970-01-01 05:30:00
 +++ b/params/chainspecs/ksarovar.json	2026-12-07 19:40:29

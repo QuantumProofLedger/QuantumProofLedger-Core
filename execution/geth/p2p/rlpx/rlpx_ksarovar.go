@@ -37,8 +37,8 @@
 // exchange. Conn.SetAllowClassical (geth flag --rlpx.allowclassical) accepts
 // such peers, for a rolling upgrade only.
 //
-// Node identities (the static secp256k1 node key, ENR and discovery) are not
-// changed here; post-quantum node identities are Phase 2b.
+// This file does not change who the peers are: the post-quantum node identities
+// of Phase 2b are in identity_ksarovar.go.
 
 package rlpx
 
@@ -103,8 +103,8 @@ func (h *handshakeState) offerHybrid(msg *authMsgV4) error {
 	}
 	h.kemKey, h.kemEncapKey = dk, ek
 	msg.Version = hybridVersion
-	msg.Rest = []rlp.RawValue{field}
-	return nil
+	msg.Rest, err = h.appendIdentity([]rlp.RawValue{field})
+	return err
 }
 
 // handleHybridAuth runs on the recipient. If the initiator offered an
@@ -124,7 +124,7 @@ func (h *handshakeState) handleHybridAuth(msg *authMsgV4) error {
 	}
 	h.kemEncapKey = ekBytes
 	h.kemSecret, h.kemCiphertext = ek.Encapsulate()
-	return nil
+	return h.readIdentity(msg.Rest)
 }
 
 // answerHybrid attaches the ML-KEM ciphertext to the auth-ack, if the
@@ -138,8 +138,13 @@ func (h *handshakeState) answerHybrid(msg *authRespV4) error {
 		return err
 	}
 	msg.Version = hybridVersion
-	msg.Rest = []rlp.RawValue{field}
-	return nil
+	if h.remoteID == nil {
+		// The initiator announced no PQ node ID, so it will not read a proof.
+		msg.Rest = []rlp.RawValue{field}
+		return nil
+	}
+	msg.Rest, err = h.appendIdentity([]rlp.RawValue{field})
+	return err
 }
 
 // handleHybridResp runs on the initiator and decapsulates the recipient's
@@ -157,7 +162,7 @@ func (h *handshakeState) handleHybridResp(msg *authRespV4) error {
 		return errBadKEMField
 	}
 	h.kemCiphertext, h.kemSecret = ct, secret
-	return nil
+	return h.readIdentity(msg.Rest)
 }
 
 // hybridSecret mixes the ML-KEM shared secret into the ECDH secret. For a

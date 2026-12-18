@@ -259,8 +259,9 @@ Code: [`tools/internal/pqkeystore`](../tools/internal/pqkeystore/pqkeystore.go).
 |---|---|---|---|
 | Validator signatures (attestations, blocks) | BLS12-381 | A quantum attacker could forge validator votes. Needs a fork of the consensus client, not the execution client. | Phase 3: follow Ethereum's Lean consensus (hash-based leanSig + aggregation), or fork Prysm. Large project. |
 | Execution P2P key exchange (devp2p RLPx) | secp256k1 ECDH **+ ML-KEM-768** | Recorded traffic stays secret unless both are broken. | **done (Phase 2a, §12)** |
-| Consensus P2P key exchange (libp2p) | QUIC / TLS 1.3 **X25519 + ML-KEM-768** between Ksarovar nodes | Prysm still accepts classical connections (TCP/Noise, X25519) from other software; see §12.2. | **done (Phase 2a, §12)**; enforcement needs a Prysm fork |
-| P2P node identities (enode / ENR keys, libp2p peer IDs) | secp256k1 | A quantum attacker could impersonate a node while connecting (an active attack). No funds at risk. | Phase 2b: ML-DSA node identities. |
+| Consensus P2P key exchange (libp2p) | QUIC / TLS 1.3 **X25519 + ML-KEM-768** | Recorded traffic stays secret unless both are broken. The beacon node has no TCP transport and refuses a classical key exchange (Phase 2b). | **done (Phase 2a, §12; enforced since 2b, §13)** |
+| P2P node identities | **ML-DSA-44** on both layers, next to the secp256k1 enode key on the execution layer | A configured peer cannot be impersonated. | **done (Phase 2b, §13)** |
+| Execution discovery packets and node records (ENR) | secp256k1 | A quantum attacker could forge the address of a node, which can isolate or disturb nodes that use discovery, but not impersonate a configured peer. Ksarovar nodes run with discovery off. | Needs a new discovery protocol: an ML-DSA-44 signature (2,420 bytes) fits neither a record (300 bytes) nor a packet (1,280 bytes). |
 | Engine API between EL and CL | HMAC-SHA256 JWT | Symmetric; quantum-safe with a 256-bit secret. | none needed |
 | KZG commitments (blobs) | BLS12-381 pairing | Blob transactions are disabled anyway (type 3 is ECDSA-signed). | Revisit with a hash-based data-availability design. |
 | Withdrawal credentials | 0x01 = execution address | The address is now an ML-DSA address, so withdrawals go to a post-quantum account. | done |
@@ -291,7 +292,7 @@ None of the Ethereum drafts was scheduled for a fork at the time of writing.
 |---|---|---|
 | 1 | ML-DSA-44 transactions and addresses, ECDSA rejected, ML-DSA-44/65/87 precompiles, keystores, CLI and browser wallets (Ksarovar Wallet 1.0), browser-only explorer, contract-based faucet, developer docs, whitepaper | **done** (2026-12-05) |
 | 1b | Hardening and public testnet: external audit of the fork, wallet and contracts, then a bug bounty; re-benchmark gas on production hardware; multi-server, long-running and failure testing; public testnet with RPC, explorer and faucet; version bump (go-ethereum, Prysm, `ksr0.2.0`); final token economics | next |
-| 2 | Post-quantum networking. **2a** hybrid key exchange: secp256k1 + ML-KEM-768 RLPx handshake (EL devp2p), libp2p over QUIC with TLS 1.3 X25519 + ML-KEM-768 (CL), §12. **2b** ML-DSA node identities, ENR and discovery (EL), ML-DSA peer IDs (CL) | **2a done** (2026-12-12), 2b research |
+| 2 | Post-quantum networking. **2a** hybrid key exchange: secp256k1 + ML-KEM-768 RLPx handshake (EL devp2p), libp2p over QUIC with TLS 1.3 X25519 + ML-KEM-768 (CL), §12. **2b** ML-DSA-44 node identities: proven in the RLPx handshake and pinned in the peer list (EL), ML-DSA-44 peer IDs and no classical connections (CL, patched Prysm), §13 | **done** (2a 2026-12-12, 2b 2026-12-16); not audited |
 | 3 | Post-quantum validator signatures (Lean consensus or a Prysm fork) | research, large |
 | 4 | Data availability without KZG, then re-enable blobs | research |
 
@@ -351,27 +352,24 @@ classical X25519 only.
 * Ksarovar nodes therefore dial each other over QUIC: `ksr-p2pkeys` writes a
   `cl_multiaddr_quic` (`/ip4/…/udp/13100/quic-v1/p2p/…`) for every node in
   `configs/generated/p2p.json`, and `scripts/net.sh` passes those as `--peer`.
-* `CL_PEER_TRANSPORT=tcp` (in `configs/network/server.env`) falls back to TCP
-  where UDP is blocked. That connection is classical.
-* **Not enforced in Prysm.** Stock Prysm cannot turn its TCP listener off or
-  require the hybrid group, so it still accepts classical connections from other
-  software. Traffic between Ksarovar nodes is protected because both ends dial
-  QUIC; beacon gossip is public data that anyone may receive anyway. Between
-  servers open only 13100/udp for the beacon P2P (13000/tcp only with the TCP
-  fallback). Refusing classical connections in code needs a Prysm fork, listed
-  as a follow-up.
+* TCP is classical, so a node with Phase 2b does not use it. UDP port 13100 must
+  be open between the servers. (`CL_PEER_TRANSPORT=tcp` still works while a
+  network is being upgraded, §13.5.)
+* Stock Prysm cannot turn its TCP listener off or require the hybrid group. The
+  patched beacon node of Phase 2b does both (§13.2). Between servers open only
+  13100/udp for the beacon P2P.
 
 ### 12.3 What Phase 2a does not change
 
-Node identities are still secp256k1: the enode/ENR key on the execution layer
-and the libp2p peer ID on the consensus layer. They authenticate the peer during
-the handshake. A quantum attacker could impersonate a node **while** a
-connection is being made (an active attack), but cannot decrypt sessions it
-recorded. ML-DSA node identities are Phase 2b.
+With Phase 2a alone, node identities are secp256k1: the enode/ENR key on the
+execution layer and the libp2p peer ID on the consensus layer. A quantum
+attacker could impersonate a node **while** a connection is being made (an
+active attack), but not decrypt sessions it recorded. Phase 2b closes that (§13).
 
-### 12.4 Upgrading a running network
+### 12.4 Upgrading a running network to Phase 2a
 
-A node with Phase 2a refuses execution-layer peers without it. Upgrade without
+To go to the current release, which has Phase 2a and 2b, do these steps with
+Phase 2a software first, then §13.5. A node with Phase 2a refuses execution-layer peers without it. Upgrade without
 a network split:
 
 1. Restart every node with the new `ksarovar` binary and
@@ -385,3 +383,144 @@ a network split:
 4. Check with `tests/e2e/pq-p2p.sh`: every execution peer `postQuantum`, every
    beacon peer on QUIC.
 
+
+## 13. Post-quantum node identities (Phase 2b)
+
+A key exchange protects a session only if the node at the other end is the right
+one. Phase 2a kept the classical node keys, so an attacker who can compute a
+secp256k1 private key from its public key could pose as a node. Since Phase 2b
+every node also has an **ML-DSA-44** key on each layer, proves it on every
+connection, and checks the peer's key against the peer table. No funds were ever
+at risk: accounts use their own ML-DSA-44 keys.
+
+| | Execution layer (`ksarovar`) | Consensus layer (`ksarovar-beacon`) |
+|---|---|---|
+| Key file (`secrets/p2p/nodeN/`) | `el-nodekey-pq` | `cl-p2p-key-pq` |
+| Public identity | `pqid` = `keccak256("ksarovar/node/v1" \|\| public key)`, 32 bytes | libp2p peer ID, `Qm…` = SHA-256 multihash of the public key |
+| In `p2p.json` | `enode://…?pqid=<64 hex digits>` | `cl_pq_peer_id`, `cl_multiaddr_pq` |
+| Proof | signature in the first encrypted frame after the RLPx handshake | TLS 1.3 certificate, checked by libp2p |
+| The secp256k1 key | stays: the enode ID, node records and discovery use it | used only while upgrading (§13.5) |
+
+Each file holds the 32-byte seed in hex, mode 0600. `ksr-p2pkeys` creates them
+and never replaces one; a damaged file is an error, because a new key would be a
+new identity that the other nodes refuse.
+
+### 13.1 Execution layer
+
+```
+auth      initiator -> recipient   Phase 2a fields + pqid of the initiator (32 bytes)
+auth-ack  recipient -> initiator   Phase 2a fields + pqid of the recipient (32 bytes)
+first encrypted frame, both ways   ML-DSA-44 public key (1,312 bytes) + signature (2,420 bytes)
+
+signature over: role || both secp256k1 node keys || both ephemeral keys || hashes of both
+                handshake packets || hashes of the ML-KEM key and ciphertext || both pqids
+                || a value derived from the session secret
+FIPS 204 context: "ksarovar/rlpx/identity/v1"
+```
+
+* The signature covers the whole handshake and the session secret, so a proof
+  cannot be replayed on another connection or relayed by a node in the middle.
+  The role keeps one side's proof from being reflected back to it.
+* The proof needs no extra round trip. The messages stay under RLPx's 2,048-byte
+  limit (worst case 1,702 bytes for auth, 1,539 for auth-ack). Both sides
+  together spend about 1.0 ms on a handshake, up from 0.5 ms (Apple M2).
+* **Pinning.** An enode URL with `?pqid=` pins the identity: the node is refused
+  if it proves another one. `scripts/net.sh` writes such URLs for every static and
+  trusted peer. Pins come from the configuration and `admin_addPeer` only; nothing
+  learned from the network can change or remove one.
+* A peer without a pin must still prove an identity, but any identity will do.
+  The node's record (ENR) publishes it under the key `pqid`.
+* **Policy:** a peer without an identity is refused. `--rlpx.allowclassicalid`
+  accepts Phase 2a peers, for an upgrade only; a pinned peer must prove its
+  identity even then.
+* `admin_peers` shows the proven identity as `network.pqIdentity`.
+* Flags: `--nodekeypq FILE`; without it the node keeps its key in
+  `<datadir>/ksarovar/nodekey-mldsa44`.
+* Code: [`p2p/pqnode/`](../execution/geth/p2p/pqnode/pqnode.go),
+  [`p2p/rlpx/identity_ksarovar.go`](../execution/geth/p2p/rlpx/identity_ksarovar.go),
+  [`p2p/identity_ksarovar.go`](../execution/geth/p2p/identity_ksarovar.go),
+  [`p2p/enode/pqid_ksarovar.go`](../execution/geth/p2p/enode/pqid_ksarovar.go).
+
+### 13.2 Consensus layer
+
+Neither Prysm nor libp2p supports ML-DSA identities, so the beacon node is Prysm
+v7.3.2 with three patches ([`patches/prysm`](../patches/prysm/README.md)), built
+from source as `bin/ksarovar-beacon` by `scripts/build-prysm.sh`. The validator
+client is the stock release: it has no P2P connections.
+
+* **Peer ID.** libp2p gets the key type ML-DSA-44. As for other large keys, the
+  peer ID is a hash of the public key.
+* **Certificate.** libp2p signs a separate TLS certificate key with the host key.
+  With a classical certificate key, a quantum attacker could take over an
+  ML-DSA identity by copying the certificate and computing its private key. An
+  ML-DSA host therefore has an ML-DSA-44 certificate key too, and an ML-DSA
+  peer with any other certificate key is refused.
+* **Enforcement.** A node started with `--p2p-pq-priv-key` offers and accepts only
+  the hybrid group X25519MLKEM768, has no TCP transport, and drops every peer
+  whose identity is not ML-DSA-44.
+* **Static peers only.** The flag needs `--no-discovery` (Ksarovar nodes always use
+  it): discovery derives peer IDs from secp256k1 node records.
+* **Custody.** PeerDAS derives the data columns a node keeps from its secp256k1
+  key. For an ML-DSA peer they follow from `keccak256("ksarovar/cl-node-id/v1" ||
+  peer ID)`. Ksarovar beacon nodes run with `--supernode` and keep every column
+  in any case.
+
+### 13.3 What it does not cover
+
+* **Who may connect.** A node that dials checks exactly which peer answers. A node
+  that is dialled accepts any peer that proves *some* ML-DSA identity, as before
+  with secp256k1; who can reach the port is up to `--netrestrict` and the firewall.
+* **Discovery and node records** are still signed with secp256k1 (§8). Ksarovar
+  nodes do not use them. With discovery on, a quantum attacker could forge node
+  addresses, but could not pass as a pinned peer.
+* **The peer table is the root of trust.** Copy `p2p.json` between servers over a
+  channel you trust, and compare the `pqid` values.
+* Validator (BLS) signatures are still classical: Phase 3.
+* **Not audited.** The handshake extension and the libp2p identity are Ksarovar's
+  own designs. No other client speaks them.
+
+### 13.4 Checking a network
+
+`tests/e2e/pq-p2p.sh` checks every node on the machine: each execution peer proved
+the identity in `p2p.json` and is pinned, each beacon peer has the ML-DSA peer ID
+from `p2p.json` and is connected over QUIC, and no node runs with a flag that
+accepts classical peers.
+
+### 13.5 Upgrading a running network from Phase 2a
+
+The steps below never split the network. `P2P_IDENTITY` in
+`configs/network/server.env` selects the mode of both layers; the default is
+`strict`.
+
+| `P2P_IDENTITY` | Execution layer | Consensus layer |
+|---|---|---|
+| `prepare` | proves its identity; accepts Phase 2a peers; pins nobody | `ksarovar-beacon` with the old secp256k1 peer ID |
+| `transition` | same | ML-DSA peer ID; dials each peer at its old and its new ID; accepts both |
+| `strict` | every peer pinned; no identity, no connection | ML-DSA peers over QUIC only |
+
+`prepare` is needed because stock Prysm cannot read an ML-DSA identity: every
+beacon node must run the new binary before the first one changes its peer ID.
+
+**Restart one node at a time, and only once the chain has finalized an epoch.**
+Before restarting the next node, wait until `scripts/net.sh status` shows
+`headSlot` ≈ wall-clock slot on the one before. Restarting faster than that can
+stall the chain (guide 05, rule 3).
+
+1. On every server: install the new release (`scripts/build.sh`) and create the
+   new keys. This keeps the existing ones:
+   `bin/ksr-p2pkeys -node nodeN -host <the node's P2P address>`.
+   Always pass `-node` with a node whose `secrets/p2p/nodeN` is on that server.
+   Without it the tool rewrites the whole table and creates keys for nodes that
+   live elsewhere.
+2. Collect each node's entry into one `configs/generated/p2p.json` and copy it to
+   every server.
+3. Set `P2P_IDENTITY=prepare` on every server and restart the nodes one at a time.
+4. When all nodes run in `prepare`: set `P2P_IDENTITY=transition` and restart them
+   one at a time. Until all are done, the beacon logs show `failed to reconnect to
+   peer … peer id mismatch` for the peer ID that a node does not use. That is
+   expected.
+5. When all nodes run in `transition`: remove `P2P_IDENTITY` (= `strict`), run
+   `scripts/net.sh peers N` to pin the peers, and restart them one at a time.
+6. Run `tests/e2e/pq-p2p.sh`.
+
+A new network needs none of this: it starts in `strict`.

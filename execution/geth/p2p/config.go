@@ -22,6 +22,7 @@ import (
 	"fmt"
 
 	"github.com/ethereum/go-ethereum/common/mclock"
+	"github.com/ethereum/go-ethereum/crypto/pqsig"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/p2p/enode"
 	"github.com/ethereum/go-ethereum/p2p/nat"
@@ -34,6 +35,11 @@ import (
 type Config struct {
 	// This field must be set to a valid secp256k1 private key.
 	PrivateKey *ecdsa.PrivateKey `toml:"-"`
+
+	// PQPrivateKey is the node's ML-DSA-44 key, its post-quantum identity
+	// (Ksarovar Phase 2b, see package pqnode). If nil, the server generates a
+	// temporary one.
+	PQPrivateKey *pqsig.PrivateKey `toml:"-"`
 
 	// MaxPeers is the maximum number of peers that can be connected.
 	MaxPeers int
@@ -56,6 +62,12 @@ type Config struct {
 	// hybrid post-quantum (secp256k1 + ML-KEM-768) RLPx handshake. Leave it
 	// off except during a rolling upgrade.
 	AllowClassicalHandshake bool `toml:",omitempty"`
+
+	// AllowClassicalIdentity accepts peers that complete the hybrid handshake
+	// but do not prove a post-quantum (ML-DSA-44) node identity, i.e. Phase 2a
+	// nodes. Leave it off except during a rolling upgrade. Peers whose identity
+	// is pinned must prove it regardless.
+	AllowClassicalIdentity bool `toml:",omitempty"`
 
 	// DiscoveryV4 specifies whether V4 discovery should be started.
 	DiscoveryV4 bool `toml:",omitempty"`

@@ -60,7 +60,8 @@ scripts/build.sh
 ```
 
 This builds `bin/ksarovar` (the execution client), the `ksr-wallet` CLI and
-helper tools. It ends by printing the version:
+helper tools, then `bin/ksarovar-beacon` (the Prysm beacon node with
+post-quantum node identities). It prints the version:
 
 ```text
 Ksarovar

@@ -53,7 +53,9 @@ scripts/build.sh
 ```
 
 This builds `bin/ksarovar` (the execution client) and the helper tools
-`ksr-keygen`, `ksr-genesis`, `ksr-check` and `ksr-p2pkeys`. At the end it prints the version:
+`ksr-keygen`, `ksr-genesis`, `ksr-check` and `ksr-p2pkeys`, then `bin/ksarovar-beacon`,
+the Prysm beacon node with post-quantum peer identities. The first build downloads
+Prysm's source and takes several minutes. It prints the version:
 
 ```
 Ksarovar
@@ -133,7 +135,8 @@ curl -s -H 'content-type: application/json' \
 ```
 
 Run the automatic tests (43 checks: RPC, post-quantum transactions, ECDSA rejection, contracts;
-then 17 checks that every connection between the nodes uses the hybrid post-quantum key exchange):
+then 35 checks that every connection between the nodes uses the hybrid post-quantum key exchange
+and that every node proved its ML-DSA-44 identity):
 
 ```bash
 tests/e2e/rpc-contracts.sh

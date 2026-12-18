@@ -80,18 +80,17 @@ flowchart TB
         P["On-chain signature<br/>verification (0x12–0x14)"]
         K["Keystores<br/>(AES-256-GCM)"]
         M["Wallet message<br/>signatures"]
-        L["Key exchange between nodes<br/>(hybrid ML-KEM, phase 2a)"]
+        L["Links between nodes: key exchange<br/>and identities (phase 2)"]
         T ~~~ P ~~~ K ~~~ M ~~~ L
     end
     subgraph NEXT["🛠️ Roadmap"]
         direction LR
         R1b["Phase 1b: audit, hardening,<br/>public testnet"]
-        R2["Phase 2b: post-quantum<br/>node identities"]
         R3["Phase 3: post-quantum<br/>validator signatures<br/>(replacing BLS)"]
         R4["Phase 4: data availability<br/>without KZG, blobs back"]
     end
     NOW --> NEXT
-    R1b --> R2 --> R3 --> R4
+    R1b --> R3 --> R4
     style NOW fill:#dcf5e3,stroke:#1a7f37,color:#000
     style NEXT fill:#fff6e5,stroke:#b7791f,color:#000
 ```
@@ -99,7 +98,7 @@ flowchart TB
 | Still classical | Algorithm | Risk |
 |---|---|---|
 | Validator signatures | BLS12-381 | A quantum attacker could forge validator votes. Needs a consensus-client change. |
-| Node identities (peer-to-peer) | secp256k1 | A node could be impersonated while a connection is made. Recorded traffic stays secret: the key exchange between nodes is already hybrid post-quantum (phase 2a). No funds at risk. |
+| Node discovery (execution layer) | secp256k1 | Switched off on Ksarovar nodes, which use a fixed peer list. With it on, a quantum attacker could forge node addresses, but not impersonate a configured peer. No funds at risk. |
 | Engine API (between the two clients) | HMAC-SHA256 | Symmetric with a 256-bit secret: already quantum-safe. |
 
 Details are on the [Roadmap](roadmap.md).

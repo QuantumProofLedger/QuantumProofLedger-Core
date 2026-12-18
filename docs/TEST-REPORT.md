@@ -2,7 +2,7 @@
 
 > **Two generations of the network are covered here.** §1–§10 (2026-12-04)
 > describe the original network, which used Ethereum's ECDSA transactions.
-> §11–§13 (2026-12-05) and §14–§15 (2026-12-12) describe the current network after the switch to
+> §11–§13 (2026-12-05), §14–§15 (2026-12-12) and §16 (2026-12-16/17) describe the current network after the switch to
 > post-quantum ML-DSA-44 transactions ([POST-QUANTUM.md](POST-QUANTUM.md)),
 > with a new genesis, and the browser wallet ([WALLET.md](WALLET.md)). Where
 > §1–§10 mention ECDSA signing, MetaMask, `forge create`, Hardhat deployment or
@@ -358,3 +358,53 @@ then, after the stall described below, genesis time 1797073002 (EL genesis
 | `cmd/geth` `TestConsoleWelcome` fails when `TMPDIR` is inside the project: the IPC path exceeds the 104-byte macOS limit | environment only; passes with a shorter `TMPDIR` |
 | **A 10-second stop/start of all nodes stalled the first network** (head stuck at slot 128, block 59, while the ELs were at block 97; geth `Ignoring beacon update to old head while syncing`, Prysm `Could not build block … nil payload`). Same signature as §7; not caused by Phase 2a | the docs said a quick full restart was safe; corrected (guides 01, 02, 05, ARCHITECTURE.md §7, developer docs). Recovery was a new genesis (the second network) |
 | Prysm cannot be told to refuse classical links: TCP (Noise, X25519) stays available; Prysm only has `--disable-quic` | not fixed; production firewalls open only 13100/udp (13000/tcp only with `CL_PEER_TRANSPORT=tcp`). Enforcement in Prysm is a follow-up |
+
+## 16. Phase 2b: post-quantum node identities (2026-12-16/17)
+
+Same machine as §14, native arm64 builds. `ksarovar/v1.17.11-stable-ksr0.1.0` with
+ML-DSA-44 node identities and `ksarovar-beacon`, the patched Prysm v7.3.2
+([POST-QUANTUM.md §13](POST-QUANTUM.md)). The test networks had 4 nodes, 64
+validators and **4-second slots** (production: 12 seconds), so times that depend on
+slots are not production times. The "final builds" below have all the fixes of this section. The shipped
+beacon binary was rebuilt afterwards with one changed source comment.
+
+**Unit and package tests**
+
+| Suite | Result |
+|---|---|
+| geth: `p2p/...`, `node/...`, `eth/...`, `cmd/utils`, `cmd/devp2p/...` | pass |
+| geth: `cmd/geth` | pass, except that `TestConsoleWelcome` depends on the length of the temp path (macOS IPC limit, §15); passes when the path fits |
+| Prysm: the packages changed (`beacon-chain/p2p`, `sync/...`, `cmd/beacon-chain`), and go-libp2p `core/crypto`, `core/peer`, security and QUIC | pass |
+| Test vectors for the beacon peer ID and node ID | the same from the Go code and from a separate JavaScript calculation |
+| Patches | applied to the verified upstream sources, both reproduce the tested source trees |
+| Tools module | pass |
+
+**Live network, final builds**
+
+| Check | Result |
+|---|---|
+| Upgrade of a finalized Phase 2a network, one node at a time: `prepare`, `transition`, `strict` (12 restarts, POST-QUANTUM.md §13.5) | about 11 minutes. Each node was back at the head 20–81 s after its restart. Finality went on (epoch 2 to 7), and was at 9 five minutes later |
+| `tests/e2e/pq-p2p.sh` after the upgrade | **35/35**; **43/43** with a fifth node |
+| Impostor with node2's address and its **real secp256k1 keys**, as a quantum attacker could compute them | **9/9**. Execution layer: refused with its own ML-DSA key and as a Phase 2a client. Consensus layer: never accepted as node2, though it can connect under its own ID (POST-QUANTUM.md §13.3); stock Prysm refused. On both layers the same process was accepted when given node2's real ML-DSA key |
+| Node down for 145 blocks | back at the head after 87 s |
+| `add-node.sh 5` on a chain of about 500 blocks | at the head after 142 s |
+| `rpc-contracts.sh` / `pq-verifier.sh` (5 nodes) | **45/45** / **9/9** |
+| Block roots on all 5 nodes at three recent slots | identical |
+| First start of a new network 150 s (more than one epoch) after genesis | produces blocks after the 30-second wait |
+| **Stop and start of the whole network** | **the chain stalls**, as in §7 and §15. With `--min-sync-peers` 0 as well. Not solved |
+
+After a restart a node sometimes proposes one block on a head that is a few slots
+old. The network replaced such blocks within about 30 seconds.
+
+**Defects found.** All of them existed before Phase 2b, except the last.
+
+| Finding | Status |
+|---|---|
+| `net.sh` started beacon nodes with `--min-sync-peers 0`. A restarted node considered itself synced at its last justified checkpoint, its validators built on old blocks, and in one upgrade run a node split off the network | fixed: `--min-sync-peers 1` (ARCHITECTURE.md §7, item 13) |
+| A node more than about 128 blocks behind lost all execution peers until its next restart (go-ethereum 1.17.11, `snap/2`). Same data, same network: the build before the fix was stuck after 424 s (146 blocks behind), the fixed build caught up in 103 s (231 blocks behind) | fixed in `eth/backend.go`, with a regression test that fails on the upstream line |
+| `net.sh stop`, `start` and `init` without node numbers did nothing, without a message, on a machine that does not host the last node in `p2p.json` | fixed |
+| With `--min-sync-peers 1`, a network first started more than one epoch after genesis waited forever | caused by the first fix; `ksarovar-beacon` now stops waiting after 30 seconds if no peer is ahead |
+
+**Not tested:** several machines or a real network between the nodes; 12-second
+slots; Linux; a security review by others; the wallet, faucet and explorer against
+this network (Phase 2b does not change the RPC they use).

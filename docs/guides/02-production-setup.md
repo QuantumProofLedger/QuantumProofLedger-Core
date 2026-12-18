@@ -90,7 +90,7 @@ for n in 1 2 3 4; do
   bin/ksr-p2pkeys -env configs/network/values.env -secrets secrets \
     -out configs/generated/p2p.json -node node$n -host 10.0.0.1$n
 done
-cat configs/generated/p2p.json      # check every IP and that ports are 30303 / 13000 (TCP) / 13100 (QUIC)
+cat configs/generated/p2p.json      # check every IP, that ports are 30303 and 13100, and that every node has a pqid
 ```
 
 ### 1.5 Create the genesis
@@ -198,8 +198,7 @@ sudo ufw default allow outgoing
 sudo ufw allow OpenSSH
 for ip in 10.0.0.11 10.0.0.12 10.0.0.14; do        # the OTHER servers
   sudo ufw allow from $ip to any port 30303 proto tcp   # execution P2P (hybrid post-quantum RLPx)
-  sudo ufw allow from $ip to any port 13100 proto udp   # beacon P2P (QUIC, hybrid post-quantum TLS 1.3)
-  # 13000/tcp only if this network sets CL_PEER_TRANSPORT=tcp (classical fallback)
+  sudo ufw allow from $ip to any port 13100 proto udp   # beacon P2P (QUIC, post-quantum TLS 1.3)
 done
 sudo ufw enable
 ```

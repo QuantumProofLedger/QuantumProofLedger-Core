@@ -29,6 +29,7 @@ import (
 	"github.com/ethereum/go-ethereum/common/math"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/p2p/enr"
+	"github.com/ethereum/go-ethereum/p2p/pqnode"
 )
 
 var (
@@ -68,6 +69,10 @@ func MustParseV4(rawurl string) *Node {
 // and UDP discovery port 30301.
 //
 //	enode://<hex node id>@10.3.58.6:30303?discport=30301
+//
+// Ksarovar: the query parameter "pqid" holds the node's post-quantum node ID
+// (64 hex digits, see package pqnode). A server only accepts the node under
+// that identity.
 func ParseV4(rawurl string) (*Node, error) {
 	if m := incompleteNodeURL.FindStringSubmatch(rawurl); m != nil {
 		id, err := parsePubkey(m[1])
@@ -82,6 +87,10 @@ func ParseV4(rawurl string) (*Node, error) {
 // NewV4 creates a node from discovery v4 node information. The record
 // contained in the node has a zero-length signature.
 func NewV4(pubkey *ecdsa.PublicKey, ip net.IP, tcp, udp int) *Node {
+	return newV4(pubkey, ip, tcp, udp)
+}
+
+func newV4(pubkey *ecdsa.PublicKey, ip net.IP, tcp, udp int, extra ...enr.Entry) *Node {
 	var r enr.Record
 	if len(ip) > 0 {
 		r.Set(enr.IP(ip))
@@ -91,6 +100,9 @@ func NewV4(pubkey *ecdsa.PublicKey, ip net.IP, tcp, udp int) *Node {
 	}
 	if tcp != 0 {
 		r.Set(enr.TCP(tcp))
+	}
+	for _, e := range extra {
+		r.Set(e)
 	}
 	signV4Compat(&r, pubkey)
 	n, err := New(v4CompatID{}, &r)
@@ -132,7 +144,11 @@ func parseComplete(rawurl string) (*Node, error) {
 		return nil, errors.New("invalid port")
 	}
 	udpPort = tcpPort
-	qv := u.Query()
+	// Ksarovar: u.Query() drops malformed parameters, which could hide a pqid.
+	qv, err := url.ParseQuery(u.RawQuery)
+	if err != nil {
+		return nil, fmt.Errorf("invalid query: %v", err)
+	}
 	if qv.Get("discport") != "" {
 		udpPort, err = strconv.ParseUint(qv.Get("discport"), 10, 16)
 		if err != nil {
@@ -140,8 +156,22 @@ func parseComplete(rawurl string) (*Node, error) {
 		}
 	}
 
+	// Ksarovar: post-quantum node ID. A malformed or repeated value is an error:
+	// ignoring it would silently drop the identity check.
+	var extra []enr.Entry
+	if vals, ok := qv[pqnode.URLParam]; ok {
+		if len(vals) != 1 {
+			return nil, errors.New("multiple pqid values in query")
+		}
+		pqid, err := pqnode.ParseID(vals[0])
+		if err != nil {
+			return nil, err
+		}
+		extra = append(extra, pqid)
+	}
+
 	// Create the node.
-	node := NewV4(id, ip, int(tcpPort), int(udpPort))
+	node := newV4(id, ip, int(tcpPort), int(udpPort), extra...)
 	if ip == nil && u.Hostname() != "" {
 		node = node.WithHostname(u.Hostname())
 	}
@@ -174,22 +204,25 @@ func (n *Node) URLv4() string {
 	default:
 		nodeid = fmt.Sprintf("%s.%x", scheme, n.id[:])
 	}
+	query := make(url.Values)
+	if n.UDP() != n.TCP() {
+		query.Set("discport", strconv.Itoa(n.UDP()))
+	}
+	if pqid, ok := n.PQID(); ok {
+		query.Set(pqnode.URLParam, pqid.String())
+	}
 	u := url.URL{Scheme: "enode"}
 	if n.Hostname() != "" {
 		// For nodes with a DNS name: include DNS name, TCP port, and optional UDP port
 		u.User = url.User(nodeid)
 		u.Host = fmt.Sprintf("%s:%d", n.Hostname(), n.TCP())
-		if n.UDP() != n.TCP() {
-			u.RawQuery = "discport=" + strconv.Itoa(n.UDP())
-		}
+		u.RawQuery = query.Encode()
 	} else if n.ip.IsValid() {
 		// For IP-based nodes: include IP address, TCP port, and optional UDP port
 		addr := net.TCPAddr{IP: n.IP(), Port: n.TCP()}
 		u.User = url.User(nodeid)
 		u.Host = addr.String()
-		if n.UDP() != n.TCP() {
-			u.RawQuery = "discport=" + strconv.Itoa(n.UDP())
-		}
+		u.RawQuery = query.Encode()
 	} else {
 		u.Host = nodeid
 	}

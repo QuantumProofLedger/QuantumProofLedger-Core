@@ -13,6 +13,7 @@ temp files and the home directory of Go, Prysm and Foundry inside the project.
 |---|---|---|
 | Go | 1.27.4 (pinned by `execution/geth/build/checksums.txt`) | go.dev tarball, SHA-256 verified, extracted to `.toolchain/go` |
 | Prysm | v7.3.2 `beacon-chain`, `validator`, `prysmctl` (darwin-amd64) | GitHub release binaries, SHA-256 verified, in `bin/` |
+| Prysm beacon node | v7.3.2 + `patches/prysm`, `bin/ksarovar-beacon` | built by `scripts/build-prysm.sh`; source tarball and modules verified against pinned hashes |
 | eth2-val-tools | v0.2.3 | `go install` into `bin/` |
 | Foundry | v1.10.1 `forge`, `cast` | GitHub release, SHA-256 verified, in `bin/` |
 | Node.js | ≥ 20 (Hardhat 2 warns that Node 20 is end-of-life; use 22 LTS). Needed for the wallet tests. | system |
@@ -31,11 +32,13 @@ Temporary files go to `.tmp/` inside the project (override with `KSR_TMPDIR`).
 ```bash
 scripts/build.sh
 # bin/ksarovar          customised geth (reports "ksarovar ... 1.17.11-stable-ksr0.1.0", chain ID 8897)
+# bin/ksarovar-beacon   Prysm beacon node with post-quantum peer identities (scripts/build-prysm.sh)
 # bin/ksr-keygen, ksr-genesis, ksr-check, ksr-p2pkeys, ksr-wallet
 ```
 
 The build uses `-trimpath -buildvcs=false` with the pinned toolchain, so the same
-source produces the same binary. Check `shasum -a 256 bin/ksarovar` across machines.
+source produces the same binary. Check `shasum -a 256 bin/ksarovar bin/ksarovar-beacon`
+across machines of the same platform.
 
 Tests:
 
@@ -47,11 +50,12 @@ source scripts/env.sh
 (cd execution/geth && ksr_go test -run '^$' -bench . ./crypto/pqsig/)                            # ML-DSA-44 sign/verify
 (cd execution/geth && ksr_go test ./cmd/geth/ ./cmd/utils/ ./node/ ./core/... ./eth/... ./miner/... ./p2p/... ./rpc/...)
 (cd tools && ksr_go test ./...)
+scripts/build-prysm.sh test           # beacon node: ML-DSA-44 peer IDs, certificates, refusal of classical peers
 (cd contracts && HOME=$KSR_TOOLCHAIN/home ../bin/forge test)
 # against a running network:
 tests/e2e/rpc-contracts.sh            # RPC, propagation, post-quantum transactions, ECDSA rejection, contracts, precompile (43 checks)
 tests/e2e/pq-verifier.sh              # Ksarovar Wallet message signatures verified on chain (9 checks; KSR_WALLET=wallet repo)
-tests/e2e/pq-p2p.sh                   # every node link post-quantum: EL peers postQuantum, CL peers on QUIC (17 checks on 4 nodes)
+tests/e2e/pq-p2p.sh                   # every node link post-quantum: hybrid key exchange, ML-DSA-44 identities from p2p.json (35 checks on 4 nodes)
 # browser wallet: npm test in the QuantumProofLedger-Wallet repository (see docs/WALLET.md §6)
 python3 -I tests/e2e/accounting.py    # exact KSR accounting
 tests/e2e/failure-scenarios.sh [1 2 3] # node failure, validator downtime, 50% outage (~1 h for all three)
@@ -108,11 +112,11 @@ The node list comes from `configs/generated/p2p.json`, so nodes added later
 
 Per-machine overrides go in `configs/network/server.env` (see
 `deploy/server.env.example`): `BIND_ADDRESS`, `P2P_HOST`, `NETRESTRICT`,
-`RPC_ADDRESS`, `DEV_RPC_NODE`, `CL_PEER_TRANSPORT`, `EXTRA_EL_FLAGS`, `EXTRA_CL_FLAGS`, `EXTRA_VC_FLAGS`.
-Beacon nodes dial each other over QUIC, whose TLS 1.3 key exchange is hybrid
-post-quantum; `CL_PEER_TRANSPORT=tcp` falls back to TCP (classical) where UDP is
-blocked. `EXTRA_EL_FLAGS=--rlpx.allowclassical` is only for upgrading a running
-network to Phase 2a (POST-QUANTUM.md §12.4).
+`RPC_ADDRESS`, `DEV_RPC_NODE`, `P2P_IDENTITY`, `CL_PEER_TRANSPORT`, `EXTRA_EL_FLAGS`, `EXTRA_CL_FLAGS`, `EXTRA_VC_FLAGS`.
+Every node proves an ML-DSA-44 identity on both layers, and beacon nodes connect
+over QUIC only. `P2P_IDENTITY=prepare` and `transition` are only for upgrading a
+network that runs Phase 2a (POST-QUANTUM.md §13.5); `CL_PEER_TRANSPORT=tcp` works
+only in those two modes.
 
 Ports per node N (`BASE + (N−1)×10`, all on 127.0.0.1):
 
@@ -122,15 +126,15 @@ Ports per node N (`BASE + (N−1)×10`, all on 127.0.0.1):
 | EL HTTP RPC | 8545 | 8555 | 8565 | 8575 |
 | EL WebSocket | 8546 | – | – | – |
 | Engine API (JWT) | 8551 | 8561 | 8571 | 8581 |
-| CL libp2p TCP / UDP / QUIC | 13000 / 12000 / 13100 | +10 | +20 | +30 |
+| CL libp2p QUIC (TCP 13000 and UDP 12000 are not opened) | 13100 | +10 | +20 | +30 |
 | Prysm gRPC (validator) | 4000 | 4010 | 4020 | 4030 |
 | Beacon REST API | 3500 | 3510 | 3520 | 3530 |
 | Metrics beacon / validator | 8080 / 8180 | +10 | +20 | +30 |
 
 Important flags (see `scripts/net.sh`):
 
-* EL: `--nodiscover --netrestrict 127.0.0.1/32`, static/trusted peers and `ListenAddr` in `network/nodeN/el/ksarovar.toml`; `--http.api eth,net,web3,txpool` (no admin/debug over HTTP; admin is IPC-only); `--authrpc.addr 127.0.0.1` with a per-node JWT; `--miner.gasprice 1`; `--engine.maxreorgdepth 0` (ARCHITECTURE.md §7.5).
-* CL: `--no-discovery` plus `--peer` multiaddrs of the other nodes; persistent `--p2p-priv-key`; `--supernode` (custody of all PeerDAS columns, so blob data stays available with only 3 peers); `--subscribe-all-subnets`; `--suggested-fee-recipient` = the node's operator address.
+* EL: `--nodekeypq` (ML-DSA-44 node identity); `--nodiscover --netrestrict 127.0.0.1/32`, static/trusted peers and `ListenAddr` in `network/nodeN/el/ksarovar.toml`; `--http.api eth,net,web3,txpool` (no admin/debug over HTTP; admin is IPC-only); `--authrpc.addr 127.0.0.1` with a per-node JWT; `--miner.gasprice 1`; `--engine.maxreorgdepth 0` (ARCHITECTURE.md §7.5).
+* CL: `--no-discovery` plus `--peer` multiaddrs of the other nodes; persistent `--p2p-pq-priv-key` (ML-DSA-44 peer ID; `--p2p-priv-key` is the older secp256k1 key); `--supernode` (custody of all PeerDAS columns, so blob data stays available with only 3 peers); `--subscribe-all-subnets`; `--min-sync-peers 1` (after a restart, fetch the missing blocks before validating; 0 in a network of one node); `--suggested-fee-recipient` = the node's operator address.
 * VC: Prysm wallet + password file, slashing-protection DB in `network/nodeN/vc`.
 
 ### Minimum priority fee
@@ -227,12 +231,12 @@ Use `evmVersion: prague` (or older) in solc settings.
 Step by step: [guides/02-production-setup.md](guides/02-production-setup.md)
 (not yet tested on real servers). Building blocks:
 
-* `scripts/install-deps.sh --no-foundry` and `scripts/build.sh` on each server (compare `sha256sum bin/ksarovar`).
+* `scripts/install-deps.sh --no-foundry` and `scripts/build.sh` on each server (compare `sha256sum bin/ksarovar bin/ksarovar-beacon`).
 * `PORT_OFFSET=0` in `values.env`; `ksr-p2pkeys -node nodeN -host <ip>` per node to build `p2p.json` with real IPs.
 * `scripts/package.sh source | network | node N`: code, public network files, and one node's secrets (never a mnemonic).
 * `configs/network/server.env` per server (`deploy/server.env.example`).
 * `deploy/systemd/ksarovar-{el,cl,vc}@.service` (run `net.sh run … N`), `deploy/nginx/ksarovar-rpc.conf` for a public RPC.
-* Open only the P2P ports between servers (30303/tcp, 13100/udp; 13000/tcp only with `CL_PEER_TRANSPORT=tcp`). **Never expose 8551 (Engine API), 4000 (gRPC), 3500 (beacon API), 8545 or admin RPC directly to the internet.**
+* Open only the P2P ports between servers (30303/tcp, 13100/udp). **Never expose 8551 (Engine API), 4000 (gRPC), 3500 (beacon API), 8545 or admin RPC directly to the internet.**
 * For a public network later: dedicated bootnodes (`params.KsarovarBootnodes`, CL `--bootstrap-node`) and discovery.
 
 Docker is not used: native binaries keep everything inside the project folder.

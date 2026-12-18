@@ -14,7 +14,7 @@ flowchart LR
     subgraph NODE["Ksarovar node"]
         direction TB
         EL["Execution client: ksarovar<br/>(go-ethereum v1.17.11 fork)<br/>type 0x10 transactions · EVM · state"]
-        CL["Consensus client: Prysm v7.3.2<br/>beacon node, proof of stake"]
+        CL["Consensus client: ksarovar-beacon<br/>(Prysm v7.3.2), proof of stake"]
         VC["Validator client (optional)"]
         EL <-->|"Engine API 8551 (JWT)"| CL
         CL --- VC
@@ -26,7 +26,7 @@ flowchart LR
 | Component | Role |
 |---|---|
 | `ksarovar` (execution client) | Verifies ML-DSA-44 transactions, runs the EVM, stores state, serves JSON-RPC. All Ksarovar changes live here. |
-| `beacon-chain` (Prysm) | Proof-of-stake consensus: fork choice, finality. Unchanged Prysm; Ksarovar nodes connect to each other over QUIC. |
+| `ksarovar-beacon` (Prysm) | Proof-of-stake consensus: fork choice, finality. Prysm with post-quantum node identities; the consensus rules are unchanged. |
 | `validator` (Prysm, optional) | Signs blocks and attestations for staked validators. |
 
 A node without a validator client is a **full node**: it verifies every block
@@ -45,9 +45,8 @@ and serves RPC.
 
 | Port | Service | Expose? |
 |---|---|---|
-| 30303/tcp | execution P2P (hybrid post-quantum key exchange) | to other nodes |
-| 13100/udp | consensus P2P over QUIC (hybrid post-quantum TLS 1.3) | to other nodes |
-| 13000/tcp | consensus P2P over TCP (classical; only with `CL_PEER_TRANSPORT=tcp`) | only if used |
+| 30303/tcp | execution P2P (post-quantum key exchange and identities) | to other nodes |
+| 13100/udp | consensus P2P over QUIC (post-quantum TLS 1.3) | to other nodes |
 | 8545 / 8546 | JSON-RPC HTTP / WebSocket | localhost only; publish through a reverse proxy (below) |
 | 8551 | Engine API (execution ↔ consensus) | **never** |
 | 4000 | Prysm gRPC (beacon ↔ validator) | **never** |

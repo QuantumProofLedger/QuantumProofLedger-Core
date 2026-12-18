@@ -12,10 +12,10 @@
 | Engine API | Per-node 256-bit JWT secret (0600), bound to 127.0.0.1, vhost `localhost`. |
 | JSON-RPC | Bound to 127.0.0.1. HTTP exposes only `eth,net,web3,txpool`; WebSocket only on node1. `admin`/`debug`/`personal` are not exposed over HTTP/WS; admin is IPC-only (file permissions). No unlocked accounts. HTTP vhosts restricted to `localhost,127.0.0.1` (DNS-rebinding protection). CORS `*` on node1 only, for browser-based tools on localhost (the Ksarovar Wallet extension itself needs no CORS: it holds a host permission). |
 | Beacon/validator APIs | gRPC and REST bound to 127.0.0.1. |
-| P2P | All listeners on 127.0.0.1 (verified with `lsof`). EL discovery off with `--netrestrict 127.0.0.1/32` and static/trusted peers. CL `--no-discovery` with static peers. `maxpeers 25`. Node links use a hybrid post-quantum key exchange (Phase 2a, POST-QUANTUM.md §12): execution peers that do not complete the secp256k1 + ML-KEM-768 handshake are refused; beacon nodes dial each other over QUIC (TLS 1.3 X25519MLKEM768). No Ethereum bootnodes are contacted: the fork replaced upstream's always-on discv5 mainnet bootnodes. |
+| P2P | All listeners on 127.0.0.1 (verified with `lsof`). EL discovery off with `--netrestrict 127.0.0.1/32` and static/trusted peers. CL `--no-discovery` with static peers. `maxpeers 25`. Node links use a hybrid post-quantum key exchange (Phase 2a, POST-QUANTUM.md §12) and ML-DSA-44 node identities (Phase 2b, §13). Execution peers that do not complete the secp256k1 + ML-KEM-768 handshake or do not prove their identity are refused, and every static and trusted peer is pinned to the identity in `p2p.json`. Beacon nodes have no TCP transport and refuse peers without an ML-DSA-44 peer ID or the X25519MLKEM768 key exchange. No Ethereum bootnodes are contacted: the fork replaced upstream's always-on discv5 mainnet bootnodes. |
 | Network isolation | Chain ID 8897 (EIP-155 replay protection) and Ksarovar-only fork versions (BLS domain separation, distinct fork digest). The client refuses to start on an empty database instead of falling back to the Ethereum mainnet genesis. |
 | Genesis integrity | `ksarovar init` validates any chain-8897 genesis against the compiled chain rules, system contracts and deposit-contract code. `ksr-check` cross-validates EL/CL genesis. The deposit contract code was verified against Ethereum mainnet (two independent RPCs, codehash pinned in tests). |
-| Supply chain | Go toolchain, Prysm, Foundry and the upstream Geth tarball are pinned and SHA-256 verified. The Geth diff is reviewable in `patches/`. |
+| Supply chain | Go toolchain, Prysm (binaries and source), Foundry and the upstream Geth tarball are pinned and SHA-256 verified. The Geth, Prysm and go-libp2p diffs are reviewable in `patches/`. |
 
 ## 2. Never
 
@@ -31,8 +31,8 @@
 - [ ] Independent review of the post-quantum code: `crypto/pqsig`, `core/types/tx_pq.go`, the signer and pool rules, the precompiles, `tools/internal/pqkeystore`.
 - [ ] Security review of Ksarovar Wallet (`QuantumProofLedger-Wallet`), including its recovery-phrase derivation, message flow, storage and approval UI, before it holds real value.
 - [ ] Re-benchmark ML-DSA verification on the production hardware and adjust `PQTxAuthGas` and the precompile gas (POST-QUANTUM.md §5).
-- [ ] Independent review of the Phase 2a handshake (`p2p/rlpx/rlpx_ksarovar.go`) and the QUIC peer setup (POST-QUANTUM.md §12).
-- [ ] Decide the plan for the still-classical parts: validator BLS signatures, P2P node identities (POST-QUANTUM.md §8, §11, §12). Refusing classical beacon connections needs a Prysm fork; until then open only 13100/udp between servers for the beacon P2P.
+- [ ] Independent review of the Phase 2 node links (POST-QUANTUM.md §12, §13): the RLPx key exchange and identity proof (`p2p/rlpx/rlpx_ksarovar.go`, `identity_ksarovar.go`), pinning (`p2p/identity_ksarovar.go`), and the Prysm and go-libp2p patches (`patches/prysm`).
+- [ ] Decide the plan for the still-classical parts: validator BLS signatures, and execution-layer discovery if a public network needs it (POST-QUANTUM.md §8, §11).
 - [ ] Bump the client version (e.g. `ksr0.2.0`) so post-quantum nodes are distinguishable from the earlier ECDSA build.
 - [ ] Fix the genesis `proposer_lookahead` issue (ARCHITECTURE.md §7) or use a genesis tool that initialises it.
 - [ ] Second consensus client (and ideally a second execution client) for client diversity.
@@ -43,5 +43,5 @@
 - [ ] Withdrawal addresses controlled by multisig/cold keys instead of hot node accounts.
 - [ ] Load, long-run (days) and chaos testing on multi-machine infrastructure.
 - [ ] Incident runbook: non-finality, client bug, key compromise, emergency fork.
-- [ ] Track upstream Geth/Prysm security releases and rebase promptly (`make-patch.sh` workflow).
+- [ ] Track upstream Geth, Prysm and go-libp2p security releases and rebase promptly (`make-patch.sh` and `build-prysm.sh` workflows). The beacon node is our own build, so a Prysm release reaches it only through a rebase.
 - [ ] License compliance: Geth binaries are GPL-3.0 (library LGPL-3.0) and Prysm is GPL-3.0. Distributing binaries requires providing the corresponding source.

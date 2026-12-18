@@ -19,8 +19,8 @@ finality.
 | ⚙️ **Full EVM** | Solidity and existing contracts deploy unchanged; reading tools (`cast call`, explorers) just work |
 | 🔌 **Dapp-ready wallet** | [Ksarovar Wallet](docs/WALLET.md) browser extension (its own `QuantumProofLedger-Wallet` repository) with a standard Ethereum provider (EIP-1193 / EIP-6963) |
 | ✍️ **Post-quantum verification in contracts** | ML-DSA-44/65/87 precompiles plus a ready Solidity library |
-| 🔐 **Post-quantum links between nodes** | Hybrid ML-KEM-768 key exchange on both P2P layers (Phase 2a); execution peers without it are refused |
-| ✅ **Tested end to end** | 43 node checks, 9 on-chain verifier checks, 17 node-link checks, 43 Ksarovar Wallet checks in real Chrome, finality confirmed |
+| 🔐 **Post-quantum links between nodes** | Hybrid ML-KEM-768 key exchange (Phase 2a) and ML-DSA-44 node identities (Phase 2b) on both P2P layers; peers without them are refused |
+| ✅ **Tested end to end** | 43 node checks, 9 on-chain verifier checks, 35 node-link checks, 43 Ksarovar Wallet checks in real Chrome, finality confirmed |
 
 ---
 
@@ -183,20 +183,19 @@ flowchart LR
         P["On-chain signature<br/>verification (0x12–0x14)"]
         K["Keystores<br/>(AES-256-GCM)"]
         M["Wallet message<br/>signatures"]
-        L["Key exchange between nodes<br/>(hybrid ML-KEM, phase 2a)"]
+        L["Links between nodes: key exchange<br/>and identities (phase 2)"]
     end
     subgraph NEXT["🛠️ Roadmap"]
         R1b["Phase 1b: audit, hardening,<br/>public testnet"]
-        R2["Phase 2b: post-quantum<br/>node identities"]
         R3["Phase 3: post-quantum<br/>validator signatures<br/>(replacing BLS)"]
         R4["Phase 4: data availability<br/>without KZG, blobs back"]
     end
-    NOW --> R1b --> R2 --> R3 --> R4
+    NOW --> R1b --> R3 --> R4
     style NOW fill:#dcf5e3,stroke:#1a7f37,color:#000
     style NEXT fill:#fff6e5,stroke:#b7791f,color:#000
 ```
 
-Details and the risk of each still-classical part: [docs/POST-QUANTUM.md](docs/POST-QUANTUM.md) §8 and §11; the node links (Phase 2a): §12.
+Details and the risk of each still-classical part: [docs/POST-QUANTUM.md](docs/POST-QUANTUM.md) §8 and §11; the node links (Phase 2): §12 and §13.
 
 ### Trade-offs, stated plainly
 
@@ -224,7 +223,7 @@ Details and the risk of each still-classical part: [docs/POST-QUANTUM.md](docs/P
 | Consensus | Proof of stake (Ethereum Gasper: LMD-GHOST + Casper FFG), mainnet preset |
 | Forks active at genesis | Execution: up to Osaka, plus the Ksarovar post-quantum fork. Consensus: up to Fulu. (Amsterdam/Gloas are not scheduled.) |
 | Slot time | 12 s; 32 slots per epoch |
-| Clients | customised go-ethereum v1.17.11 (`ksarovar`) + Prysm v7.3.2, connected over the Engine API with JWT |
+| Clients | customised go-ethereum v1.17.11 (`ksarovar`) + Prysm v7.3.2 (beacon node with post-quantum peer identities, `ksarovar-beacon`), connected over the Engine API with JWT |
 | Local devnet | 4 nodes × (execution + beacon + validator), 64 validators (16 per node) |
 
 ---
@@ -237,7 +236,7 @@ the wallet, troubleshooting) are in **[docs/guides/](docs/guides/README.md)**.
 ```bash
 cd ksarovar
 scripts/install-deps.sh      # once: Go, Prysm, eth2-val-tools, Foundry (SHA-256 pinned, project-local)
-scripts/build.sh             # pinned Go 1.27.4 toolchain → bin/ksarovar + tools
+scripts/build.sh             # pinned Go 1.27.4 toolchain → bin/ksarovar, bin/ksarovar-beacon + tools
 scripts/gen-keys.sh          # once: ML-DSA-44 accounts, validator mnemonic + keystores, deposit data
 scripts/gen-genesis.sh       # EL + CL genesis (genesis = now + 90 s), cross-checked (23 checks)
 scripts/net.sh init          # initialise node1..node4 data directories
@@ -245,7 +244,7 @@ scripts/net.sh start         # start 12 processes (EL, beacon, validator per nod
 scripts/net.sh status        # peers, head, justified/finalized epochs
 tests/e2e/rpc-contracts.sh   # RPC, propagation, post-quantum transactions, ECDSA rejection, contracts
 tests/e2e/pq-verifier.sh     # wallet message signatures verified on chain (needs the wallet repo)
-tests/e2e/pq-p2p.sh          # every node link uses the hybrid post-quantum key exchange (Phase 2a)
+tests/e2e/pq-p2p.sh          # every node link: hybrid post-quantum key exchange, ML-DSA-44 identities (Phase 2)
 # Browser wallet: load the QuantumProofLedger-Wallet folder in chrome://extensions
 scripts/net.sh stop
 ```
@@ -333,6 +332,4 @@ to end ([TEST-REPORT.md](docs/TEST-REPORT.md)). **It is not production-ready
 yet.** Before a public launch, the items in [SECURITY.md](docs/SECURITY.md)
 must be completed: an external audit of the node changes and the wallet, gas
 re-benchmarks on production hardware, multi-machine deployment, and economic
-approval. Validator (BLS) signatures and node identities are still classical
-(the key exchange between nodes is hybrid post-quantum since phase 2a); see the
-roadmap above.
+approval. Validator (BLS) signatures are still classical; see the roadmap above.

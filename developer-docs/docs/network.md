@@ -24,7 +24,7 @@ description: Chain ID, currency, consensus, forks and endpoints of the Ksarovar 
 | Execution forks at genesis | everything up to **Osaka**, plus the Ksarovar post-quantum fork (`postQuantumTime = 0`) |
 | Consensus forks at genesis | everything up to **Fulu** |
 | Execution client | `ksarovar`, a fork of go-ethereum v1.17.11 |
-| Consensus client | Prysm v7.3.2 |
+| Consensus client | Prysm v7.3.2, with post-quantum node identities (`ksarovar-beacon`) |
 
 ## Endpoints
 

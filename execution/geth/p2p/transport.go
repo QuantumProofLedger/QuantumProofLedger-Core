@@ -135,7 +135,11 @@ func (t *rlpxTransport) doEncHandshake(prv *ecdsa.PrivateKey) (*enode.Node, erro
 	if err != nil {
 		return nil, err
 	}
-	return nodeFromConn(pubkey, t.fd), nil
+	n := nodeFromConn(pubkey, t.fd)
+	if pqid, ok := t.conn.PeerIdentity(); ok { // Ksarovar
+		n = enode.NewV4PQ(pubkey, n.IP(), n.TCP(), n.UDP(), pqid)
+	}
+	return n, nil
 }
 
 func nodeFromConn(pubkey *ecdsa.PublicKey, conn net.Conn) *enode.Node {
