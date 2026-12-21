@@ -19,39 +19,3 @@ secrets/
 # Network profiles (KSR_PROFILE=devnets/NAME): their secrets and node data.
 devnets/*/secrets/
 devnets/*/network/
-
-# macOS metadata — created by Finder/macOS; never commit.
-.DS_Store
-._*
-.AppleDouble
-.LSOverride
-
-# Editor / IDE
-.vscode/
-.idea/
-*.swp
-*.swo
-*~
-
-# Node.js (Hardhat contracts) — created by npm; dependencies and logs only.
-# package-lock.json is intentionally NOT ignored: it is tracked in contracts/.
-node_modules/
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-
-# Foundry / Hardhat build artifacts — created by forge / hardhat compile.
-.foundry/
-artifacts/
-cache/
-broadcast/
-
-# Environment files — local overrides that may contain secrets.
-# The *.example files are tracked; real .env files must stay local.
-.env
-.env.local
-.env.*.local
-
-# Logs
-*.log
-logs/

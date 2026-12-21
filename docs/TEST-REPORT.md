@@ -8,7 +8,10 @@
 > §1–§10 mention ECDSA signing, MetaMask, `forge create`, Hardhat deployment or
 > 21,000-gas transfers, that is history: those no longer work on Ksarovar.
 > §18 (2026-12-18) covers the Phase 3b devnet, whose validators sign with
-> ML-DSA-44 instead of BLS (a new network, `devnets/phase3b`).
+> ML-DSA-44 instead of BLS (a new network, `devnets/phase3b`). §19–§20
+> (2026-12-20) cover post-quantum blobs (Phase 4, devnets `phase4a` and
+> `phase4b`), and §21 (2026-12-20) the Phase 1b hardening of the consensus
+> client and version `ksr0.2.0`.
 
 Date: 2026-12-04. Environment: macOS 27.2 on an Apple M2 (arm64, 8 cores, 8 GB
 RAM), with darwin-amd64 builds of Go 1.27.4, ksarovar 1.17.11-stable-ksr0.1.0 and
@@ -139,6 +142,10 @@ during the partial outage in §6); ARCHITECTURE.md §7 lists the issue; the guid
 state the rule "never stop all nodes at once; restart one at a time". A
 client-level recovery procedure (for example checkpoint sync from a saved
 finalized state) has not been found or tested.
+
+*Update 2026-12-20:* the stall is fixed in the beacon node: the network now
+recovers by itself after every node was stopped, tested with outages of up to
+two epochs (§21).
 
 ## 8. Adding a node and validators after genesis (fresh genesis `0x775fb5dc…`)
 
@@ -512,3 +519,127 @@ had a block; previous-epoch target votes 2,048 of 2,048 KSR active stake (100%).
 transactions (disabled on Ksarovar); the builder API; a security review by
 others. Upstream Prysm tests with BLS vectors or 48/96-byte fixtures are left
 out (list in `patches/prysm/README.md`).
+
+## 19. Phase 4a: post-quantum blob transactions (2026-12-20)
+
+Network `devnets/phase4a` (4 nodes, every beacon node a supernode,
+`PQ_BLOB_TIME=genesis`). Design: [POST-QUANTUM.md](POST-QUANTUM.md) §15. The
+commitment format tested here (pqblob v1: Merkle tree only, 224-byte cell
+proofs, versioned hashes starting with `0x10`) was replaced by pqblob v2 in
+§20; the phase4a network was stopped then.
+
+| Suite | Result |
+|---|---|
+| `tests/e2e/pq-blobs.sh`: the pool refuses a blob changed after signing and a commitment with non-zero padding; a one-blob and a three-blob transaction reach every node's pool and are mined in the next blocks; RPC shows the 1,312-byte key and 2,420-byte signature; every beacon node stores all 128 columns; every cell proof verifies (1,024 proofs per blob across the nodes); a text blob comes back byte for byte | 44/45 pass. The one failure was the finality check, whose wait ended before finality; polled afterwards, epoch 9 finalized over the blob blocks (slots 281–282) with the same root on all four nodes |
+| Execution client: `params`, `crypto/pqblob`, `core`, `core/types`, `txpool` (with the blob pool), `miner`, `eth/catalyst`, `internal/ethapi`, `graphql`, `eth`, `eth/fetcher` | pass |
+| `scripts/build-prysm.sh test`, with the new `blockchain/kzg`, `das`, `peerdas`, Engine API SSZ and execution tests | pass |
+| Speed (one core): commit a blob / check one cell | 42 ms (KZG cell proofs: 163 ms) / 1.5 µs |
+
+**Problems found and fixed during the test.**
+
+1. *Blob transactions did not spread between nodes.* The blob pool announced
+   every transaction as type 3, so peers dropped the `0x11` announcements, and a
+   later check expected KZG proofs that post-quantum sidecars do not have. Only
+   the node that received a transaction over RPC could include it; one waited
+   15 blocks. Fixed in the blob pool's announcements and checks; the new propagation check in
+   `pq-blobs.sh` failed before the fix and passes after it.
+2. *RPC hid the fields of `0x11` transactions* (fees, blob hashes, key and
+   signature). Fixed in `internal/ethapi`.
+
+## 20. Phase 4b: sampling nodes and fraud proofs (2026-12-20)
+
+Network `devnets/phase4b` (4 nodes, `SUPERNODES="1 2"`: nodes 1 and 2 keep all
+128 columns, nodes 3 and 4 keep 16 each). Commitments pqblob v2 (2,272-byte
+cell proofs with the fold `G`, versioned hashes starting with `0x11`).
+
+**Step 1, nodes that sample.**
+
+| Suite | Result |
+|---|---|
+| Execution and consensus client produce the same commitments and proofs, byte for byte (shared vector); a 1-byte change is caught at exactly that cell | pass |
+| `tests/e2e/pq-blobs.sh` on the mixed network: every stored cell re-checked by a separate Python implementation; blob blocks reach finality on all 4 nodes | 52/53 pass. The failure was again only the finality wait; polled afterwards, epoch 5 finalized over the blob blocks (slots 135–136) and all nodes agree on blocks 135, 136 and the finalized checkpoint |
+| Prysm curated tests, including a node with fewer than 64 columns skipping the whole-blob check and one with 64 or more still refusing bad data | pass |
+| Speed (one core): commit a blob / check one cell | about 65 ms / about 25 µs |
+
+A sampling node that proposes a blob block stores all 128 columns of it (it
+built them); the test allows for that.
+
+**Step 2, fraud proofs.**
+
+| Suite | Result |
+|---|---|
+| Shared vector: execution and consensus client produce the same blob fraud proof | pass |
+| Unit tests (geth `crypto/pqblob`; Prysm `blockchain/kzg`, `core/peerdas`, fork choice, `blockchain`): withheld cells, corrupted data, wrong fold, malformed proofs | pass |
+| `tests/e2e/pq-fraud.sh`: node 4 runs the test switch (POST-QUANTUM.md §15.5) and proposes a block at slot 74 whose commitment covers one changed cell; the corrupted transaction never enters the honest pools; both supernodes detect the block and publish identical proofs; node 3, which had imported the block because its own columns checked out, removes it; no node holds it and all agree on the head; node 4 proposes valid blocks again after the switch is removed; finality passes slot 74 without the block | 27/27 pass |
+| `tests/e2e/pq-blobs.sh` (regression) | pass, apart from the finality wait |
+
+The phase4b network was re-created for step 2: all four nodes were restarted at
+once to load the new binaries, and the chain stalled (§7). §21 fixes that.
+
+## 21. Phase 1b: hardening and `ksr0.2.0` (2026-12-20)
+
+Network `devnets/phase4b`, genesis time 1797754887 (2026-12-20 13:51:27 IST),
+genesis validators root
+`0x82af24b8456e027666ecbf7031a7d4188b08029cfb22a20f48479f6c4c70065a`.
+
+**Whole-network restart (§7 fixed).** After every node stops, each beacon
+node restarts at its last block and waits to sync from a peer that is ahead,
+and no peer is ahead because nobody proposes while syncing; Prysm gave up only
+after about 4 hours. The beacon node now leaves initial sync once no peer has
+been ahead for 30 seconds in a row (only when syncing past finalized blocks;
+catching up from peers that are ahead does not change). The stall was first
+reproduced with the old binary (all four nodes stuck at slot 180).
+
+| Suite | Result |
+|---|---|
+| New unit tests (7 queue cases and the mode check), `initial-sync` package, `go vet` | pass |
+| `tests/e2e/failure-scenarios.sh` scenario 4: all nodes stopped together for 20 s, 30 s and two epochs (about 13 minutes) | 8/8 pass (two-epoch outage, final build): every node left initial sync 35–45 s after starting, blocks resumed within about 70 s, all nodes and execution clients agreed on the head, none stayed optimistic, finality resumed (epoch 13 → 18) |
+
+**Consensus client test suite.** Since Phase 3b many upstream Prysm test
+packages did not compile or failed on the new key and signature sizes. About
+100 test files were moved to ML-DSA sizes; tests that need BLS test vectors,
+Ethereum's embedded mainnet genesis, the BLS deposit contract, Web3Signer or
+Gloas blobs are skipped with a reason (`patches/prysm/README.md`).
+
+| Suite | Result |
+|---|---|
+| All Prysm packages (`go test -tags develop ./...`) | 252 packages pass, plus the two that need `-tags minimal`. Not passing: `cmd` and `io/file` (the test wrapper's home folder), `testing/endtoend` (needs Bazel-built programs and Web3Signer), and two upstream timing tests that fail only under full load (`sync/backfill` `TestWaitUntilReady`, `sync` `TestHandshakeHandlers_Roundtrip`; both pass when run alone) |
+| `scripts/build-prysm.sh test` (curated list, now including the packages fixed in this phase) | pass, apart from one crash of an upstream timing test in `sync` under load (the package passed 3 of 3 runs alone) |
+| Live upgrade: the phase4b network moved to the `ksr0.2.0` binaries by stopping and starting all nodes at once | all 4 nodes back in sync at once, finality advancing, no errors in the beacon and validator logs |
+| Explorer: a type `0x11` and a type `0x10` transaction from the devnet verified by the explorer's own code; changed blob hash, blob fee or type refused | pass |
+
+**Problems found and fixed.**
+
+1. *Weak validator keys could be signed for by anyone.* An ML-DSA-44 key whose
+   `t1` is all zero makes verification independent of the challenge; a
+   signature forged without a secret key verified. Such keys are now refused
+   (POST-QUANTUM.md §14.2), a consensus rule; also in the tools.
+2. *Wrong fork for downloaded blocks.* The slot of an SSZ block was read at the
+   offset of a 96-byte signature, so checkpoint-sync downloads were decoded
+   with the wrong fork's types (`encoding/ssz/detect`).
+3. *Blob sidecar responses cut short.* The size constant of a blob sidecar was
+   too small, so every sidecar in an SSZ response was truncated
+   (`config/fieldparams`).
+4. *Restoring validator keys from a mnemonic failed* for every account
+   (derived keymanager).
+5. *The minimal slashing-protection database could not save anything*
+   (`--enable-minimal-slashing-protection`): it named files by the
+   2,624-character key; now by its hash. The devnets use the full database.
+6. *`--proposer-settings-file` could not load files that name validator keys*,
+   JSON or YAML (YAML refused such long keys).
+7. *Blocks proven invalid by a fraud proof were forgotten on restart.* They are
+   now saved next to the beacon database.
+8. *Fork choice could pick the wrong common ancestor* (upstream Prysm), which
+   showed up as a wrong reorg depth when a fraud proof removed the head.
+9. *The plain-BLS package (`crypto/bls/blst`)* used the ML-DSA sizes, so it
+   could read no BLS key or signature. Only the test build `fake_crypto` uses it.
+
+**Version.** The execution client reports `1.17.11-stable-ksr0.2.0`, the
+beacon and validator clients `Prysm/v7.3.2-ksr0.2.0` (before: no Ksarovar
+version). Both come from one constant (`execution/geth/version/ksarovar.go`).
+
+**Not tested:** more than 4 nodes on one machine; several servers; Linux;
+long-running operation; a fraud proof that arrives after a block is justified;
+a whole-network stop just after justification changed; a security review by
+others.
+

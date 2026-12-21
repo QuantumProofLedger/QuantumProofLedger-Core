@@ -28,6 +28,7 @@ import (
 	"github.com/ethereum/go-ethereum/core/vm"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/crypto/kzg4844"
+	"github.com/ethereum/go-ethereum/crypto/pqblob"
 	"github.com/ethereum/go-ethereum/params"
 	"github.com/holiman/uint256"
 )
@@ -658,6 +659,15 @@ func (st *stateTransition) preCheck(rules params.Rules) error {
 			return ErrTooManyBlobs
 		}
 		for i, hash := range msg.BlobHashes {
+			// Ksarovar Phase 4a: after the post-quantum blob fork only
+			// hash-based (pqblob, version 0x10) commitments are valid; KZG
+			// (0x01) is pairing-based and not post-quantum.
+			if rules.IsPQBlob {
+				if !pqblob.IsValidVersionedHash(hash[:]) {
+					return fmt.Errorf("blob %d has invalid hash version", i)
+				}
+				continue
+			}
 			if !kzg4844.IsValidVersionedHash(hash[:]) {
 				return fmt.Errorf("blob %d has invalid hash version", i)
 			}

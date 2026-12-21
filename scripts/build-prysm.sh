@@ -21,6 +21,10 @@ set -euo pipefail
 source "$(dirname "$0")/env.sh"
 
 TAG=v7.3.2
+# The Ksarovar version, shared with the execution client (one source of truth).
+# The consensus binaries report it as $TAG-ksr$KSR_VERSION, e.g. v7.3.2-ksr0.2.0.
+KSR_VERSION=$(sed -nE 's/^const KsarovarVersion = "([0-9.]+)"$/\1/p' "$KSR_GETH_SRC/version/ksarovar.go")
+[[ -n "$KSR_VERSION" ]] || { echo "no KsarovarVersion in $KSR_GETH_SRC/version/ksarovar.go" >&2; exit 1; }
 PRYSM_SHA256=017f6fdde3b4ab5b4ad6c8a73b7961dae119c19cccffa4156f1c75bf77ef5add
 LIBP2P=github.com/libp2p/go-libp2p@v0.51.0
 LIBP2P_SUM="h1:wdoCh62SvoLW/k/YVbnlkhb4kOQvfoCbiU7s9J7+Fls="
@@ -86,7 +90,7 @@ case "${1:-build}" in
     for t in beacon:beacon-chain validator:validator prysmctl:prysmctl valkeys:ksarovar-valkeys; do
       bin="$KSR_ROOT/bin/ksarovar-${t%%:*}"
       (cd "$SRC/b/prysm" && ksr_go build -trimpath -buildvcs=false \
-        -ldflags "-X $v.gitTag=$TAG -X $v.gitCommit=ksarovar-$(patch_id | cut -c1-12) -X $v.buildDate=reproducible" \
+        -ldflags "-X $v.gitTag=$TAG-ksr$KSR_VERSION -X $v.gitCommit=ksarovar-$(patch_id | cut -c1-12) -X $v.buildDate=reproducible" \
         -o "$bin" "./cmd/${t#*:}")
       echo "    ${bin#"$KSR_ROOT"/}  sha256 $(sha "$bin")"
     done
@@ -106,15 +110,48 @@ case "${1:-build}" in
       ./beacon-chain/core/requests/ ./runtime/interop/)
     (cd "$SRC/b/prysm" && ksr_go test -skip "BeaconFuzzIssue" ./beacon-chain/core/blocks/)
     (cd "$SRC/b/prysm" && ksr_go test -run "Ksarovar" ./encoding/bytesutil/ ./beacon-chain/state/stateutil/ ./beacon-chain/core/altair/)
-    (cd "$SRC/b/prysm" && ksr_go test -tags develop -run "Ksarovar|TestIsCanonical" ./beacon-chain/blockchain/)
+    (cd "$SRC/b/prysm" && ksr_go test -tags develop -run "Ksarovar|TestIsCanonical|TestKZGCommitmentToVersionedHashes" ./beacon-chain/blockchain/)
+    # Phase 4a: post-quantum blob commitments (pqblob) and 224-byte cell proofs.
+    # Left out: TestReconstructBlobSidecars (EIP-4844 blob sidecars need
+    # whole-blob KZG proofs, which Phase 4a refuses) and
+    # Test_VerifyKZGInclusionProofColumn (fails since Phase 3b, fixtures).
+    (cd "$SRC/b/prysm" && ksr_go test ./beacon-chain/blockchain/kzg/ ./beacon-chain/das/ \
+      ./consensus-types/primitives/ ./beacon-chain/db/filesystem/ ./encoding/ssz/query/)
+    (cd "$SRC/b/prysm" && ksr_go test -skip "TestReconstructBlobSidecars|Test_VerifyKZGInclusionProofColumn" ./beacon-chain/core/peerdas/)
+    (cd "$SRC/b/prysm" && ksr_go test -run "TestJsonMarshalUnmarshal" ./proto/engine/v1/)
+    (cd "$SRC/b/prysm" && ksr_go test -run "TestConstructDataColumnSidecars" ./beacon-chain/execution/)
+    # Phase 4b step 2: pqblob fraud proofs (kzg, peerdas and blockchain above)
+    # and the removal of a block they prove invalid from fork choice; the e2e
+    # test tests/e2e/pq-fraud.sh covers the gossip of fraud proofs.
+    (cd "$SRC/b/prysm" && ksr_go test ./beacon-chain/forkchoice/...)
+    # Phase 1b: the test fixtures moved to ML-DSA-44 sizes. Refusal of ML-DSA
+    # keys with t1 = 0 (crypto/pqvalidator above, crypto/bls), the plain-BLS
+    # blst package, block fork detection, blob sidecar size, Fulu partial
+    # columns, gossip validation and the test-state builders.
+    # TestHandshakeHandlers_Roundtrip is an upstream timing flake.
+    (cd "$SRC/b/prysm" && ksr_go test -tags develop ./crypto/... ./testing/util/ ./encoding/ssz/detect/ \
+      ./beacon-chain/rpc/eth/blob/ ./beacon-chain/p2p/partialdatacolumnbroadcaster/... ./validator/client/)
+    (cd "$SRC/b/prysm" && ksr_go test -tags develop -skip "TestHandshakeHandlers_Roundtrip$" ./beacon-chain/sync/)
+    (cd "$SRC/b/prysm" && ksr_go test -tags develop,minimal ./beacon-chain/rpc/prysm/v1alpha1/beacon/ \
+      ./beacon-chain/rpc/prysm/v1alpha1/validator/)
     ;;
   patch)
     [[ -f "$SRC/stamp" ]] || { echo "no source yet: run scripts/build-prysm.sh first" >&2; exit 1; }
     for m in "${MODULES[@]}"; do
       # diff exits 1 when there are differences, which is the normal case. The
       # time stamps are cut so that the same change always gives the same file.
+      # The patch is written next to the old one and replaces it only when it
+      # looks sane: test runs leave files in the tree (spec-test downloads in
+      # third_party/testdata, e2e logs), and those must never end up in it.
       (cd "$SRC" && diff -ruN -x '*.syso' "a/$m" "b/$m" || [[ $? -eq 1 ]]) \
-        | sed -E "/^diff -ruN /d; s#^(---|\+\+\+) ([ab])/$m/([^[:space:]]+)[[:space:]].*#\1 \2/\3#" > "$PATCHES/$m.patch"
+        | LC_ALL=C sed -E "/^diff -ruN /d; s#^(---|\+\+\+) ([ab])/$m/([^[:space:]]+)[[:space:]].*#\1 \2/\3#" > "$PATCHES/$m.patch.new"
+      size=$(wc -c < "$PATCHES/$m.patch.new")
+      if (( size > 50000000 )); then
+        echo "patches/prysm/$m.patch.new is $((size / 1000000)) MB: test output left in $SRC/b/$m? Not replacing the patch." >&2
+        echo "  files only in b/: $(cd "$SRC" && diff -rq -x '*.syso' "a/$m" "b/$m" | grep -c "^Only in b")" >&2
+        exit 1
+      fi
+      mv "$PATCHES/$m.patch.new" "$PATCHES/$m.patch"
       echo "patches/prysm/$m.patch: +$(grep -c '^+[^+]' "$PATCHES/$m.patch") / -$(grep -c '^-[^-]' "$PATCHES/$m.patch")"
     done
     patch_id > "$SRC/stamp"

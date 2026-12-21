@@ -103,6 +103,15 @@ func Build(env netcfg.Env, allocs []netcfg.Allocation, accounts netcfg.Accounts,
 		}
 		alloc[r.Address] = types.Account{Balance: r.Wei}
 	}
+	pqBlobTime, err := env.PQBlobTime(timestamp)
+	if err != nil {
+		return nil, nil, err
+	}
+	if pqBlobTime != nil {
+		c := *cfg // never modify the binary's own chain config
+		c.PQBlobTime = pqBlobTime
+		cfg = &c
+	}
 	g := &core.Genesis{
 		Config:     cfg,
 		Nonce:      0,

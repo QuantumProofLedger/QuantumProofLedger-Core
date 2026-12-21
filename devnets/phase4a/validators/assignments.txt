@@ -1,0 +1,4 @@
+node1 validators 0..15 withdrawal=0x4338B7C7c2fFb357FD1Ec24AC18F0986263F3B74
+node2 validators 16..31 withdrawal=0x81dF778A46B0734489FAd448254A577Ae99C1C60
+node3 validators 32..47 withdrawal=0xeBf517B388816BA73DB4E35b229C5Fb7e8bF3FEe
+node4 validators 48..63 withdrawal=0x5B2c6A4744A5eae9dA2537dBAEb582C180Ab2974

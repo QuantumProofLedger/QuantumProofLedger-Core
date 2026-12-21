@@ -205,7 +205,7 @@ func (r *Receipt) decodeTyped(b []byte) error {
 		return errShortTypedReceipt
 	}
 	switch b[0] {
-	case DynamicFeeTxType, AccessListTxType, BlobTxType, SetCodeTxType, PQTxType:
+	case DynamicFeeTxType, AccessListTxType, BlobTxType, SetCodeTxType, PQTxType, PQBlobTxType:
 		var data receiptRLP
 		err := rlp.DecodeBytes(b[1:], &data)
 		if err != nil {
@@ -281,7 +281,7 @@ func (r *Receipt) DeriveFields(signer Signer, context DeriveReceiptContext) {
 	r.EffectiveGasPrice = context.Tx.inner.effectiveGasPrice(new(big.Int), context.BaseFee)
 
 	// EIP-4844 blob transaction fields
-	if context.Tx.Type() == BlobTxType {
+	if context.Tx.IsBlobTx() {
 		r.BlobGasUsed = context.Tx.BlobGas()
 		r.BlobGasPrice = context.BlobGasPrice
 	}
@@ -368,7 +368,7 @@ func (rs Receipts) EncodeIndex(i int, w *bytes.Buffer) {
 	}
 	w.WriteByte(r.Type)
 	switch r.Type {
-	case AccessListTxType, DynamicFeeTxType, BlobTxType, SetCodeTxType, PQTxType:
+	case AccessListTxType, DynamicFeeTxType, BlobTxType, SetCodeTxType, PQTxType, PQBlobTxType:
 		rlp.Encode(w, data)
 	default:
 		// For unsupported types, write nothing. Since this is for

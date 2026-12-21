@@ -108,3 +108,41 @@ func TestBuildGenesisDepositContractFollowsKeys(t *testing.T) {
 		t.Fatalf("mixed key types: got %v", err)
 	}
 }
+
+func TestBuildGenesisPQBlobTime(t *testing.T) {
+	const ts = 1_800_000_000
+	for _, tc := range []struct {
+		value string
+		want  *uint64
+		err   bool
+	}{
+		{"", nil, false},
+		{"genesis", ptr(ts), false},
+		{"genesis+384", ptr(ts + 384), false},
+		{"1800000000", nil, true},
+		{"genesis-5", nil, true},
+		{"genesis+x", nil, true},
+	} {
+		env, allocs, acc, deps := inputs()
+		env["PQ_BLOB_TIME"] = tc.value
+		g, _, err := Build(env, allocs, acc, deps, ts)
+		if tc.err {
+			if err == nil {
+				t.Errorf("PQ_BLOB_TIME=%q: no error", tc.value)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatalf("PQ_BLOB_TIME=%q: %v", tc.value, err)
+		}
+		got := g.Config.PQBlobTime
+		if (got == nil) != (tc.want == nil) || (got != nil && *got != *tc.want) {
+			t.Errorf("PQ_BLOB_TIME=%q: pqBlobTime %v, want %v", tc.value, got, tc.want)
+		}
+	}
+	if params.KsarovarChainConfig.PQBlobTime != nil {
+		t.Fatal("Build changed the binary's own chain config")
+	}
+}
+
+func ptr(v uint64) *uint64 { return &v }

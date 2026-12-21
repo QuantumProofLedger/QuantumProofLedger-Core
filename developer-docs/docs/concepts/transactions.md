@@ -76,7 +76,8 @@ A node accepts a type `0x10` transaction only if all of these hold:
 
 Transactions of every other type (legacy `0x00`, `0x01`, `0x02`, blob `0x03`,
 EIP-7702 `0x04`) are rejected by the transaction pool, the RPC
-(`eth_sendRawTransaction`) and block validation:
+(`eth_sendRawTransaction`) and block validation, except the post-quantum blob
+type `0x11` on networks that turn it on (below):
 
 ```text
 transaction type not supported: type 2 rejected, only post-quantum (type 16, ML-DSA-44)
@@ -121,10 +122,28 @@ chain configuration. Ksarovar sets it to `0`, so they apply from genesis.
 | Authorisation data | 65 bytes (`v, r, s`) | 3,732 bytes (`publicKey` + `signature`) |
 | Plain transfer, encoded | ~110 bytes | ~3.8 KB |
 
+## Blob transactions (type 0x11)
+
+A network can turn on post-quantum blob transactions in its genesis
+(`pqBlobTime`); the default network does not. Type `0x11` has the fields and
+fee rules of an EIP-4844 blob transaction and is signed like type `0x10`:
+
+```text
+sighash = keccak256(0x11 || rlp([chainId, nonce, maxPriorityFeePerGas, maxFeePerGas,
+                                 gas, to, value, data, accessList,
+                                 maxFeePerBlobGas, blobVersionedHashes, publicKey]))
+```
+
+The blob data is committed with SHA-256 Merkle trees instead of KZG, so
+versioned hashes start with `0x11`. `to` must be set. The browser wallet does
+not build blob transactions; use [`ksr-wallet send-blob`](../reference/ksr-wallet-cli.md).
+The design, including how nodes check the data and handle bad data, is in
+`docs/POST-QUANTUM.md` §15 of the node repository.
+
 ## Not available
 
-* **Blob transactions (type 3)** and **EIP-7702 set-code transactions
-  (type 4)**: both are ECDSA-signed formats.
+* **Ethereum's blob transactions (type 3)** and **EIP-7702 set-code
+  transactions (type 4)**: both are ECDSA-signed formats.
 * **Access lists from the wallets:** the format supports them, but the
   Ksarovar Wallet and `ksr-wallet` do not build them yet.
 

@@ -242,7 +242,7 @@ export default function Home() {
                 <tbody>
                   <tr><td>Account signature</td><td>ECDSA (secp256k1)</td><td><strong>ML-DSA-44 (FIPS 204)</strong></td></tr>
                   <tr><td>Known quantum attack on account keys</td><td>Yes (Shor's algorithm)</td><td><strong>None known</strong></td></tr>
-                  <tr><td>Valid transaction types</td><td>0x00 to 0x04</td><td><strong>0x10 only</strong></td></tr>
+                  <tr><td>Valid transaction types</td><td>0x00 to 0x04</td><td><strong>0x10 (blobs: 0x11, opt-in)</strong></td></tr>
                   <tr><td>Address format</td><td>20 bytes</td><td>20 bytes (<code>keccak256(publicKey)[12:]</code>)</td></tr>
                   <tr><td>Solidity, EVM, JSON-RPC, EIP-1559</td><td>✔</td><td>✔ identical</td></tr>
                   <tr><td>Plain transfer</td><td>21,000 gas</td><td>92,712 gas</td></tr>

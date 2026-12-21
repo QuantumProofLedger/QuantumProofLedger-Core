@@ -117,7 +117,7 @@ type txDeliveryMeta struct {
 
 // sizeForVersion returns the size an announcer on the given version advertises.
 func (m *txDeliveryMeta) sizeForVersion(version uint) uint32 {
-	if m.kind == types.BlobTxType && version >= eth.ETH72 {
+	if types.IsBlobTxType(m.kind) && version >= eth.ETH72 {
 		return m.sizeWithoutBlob
 	}
 	return m.size
@@ -287,7 +287,7 @@ func (f *TxFetcher) Notify(peer string, version uint, kinds []byte, sizes []uint
 	for i, hash := range hashes {
 		err := f.validateMeta(hash, kinds[i])
 		if errors.Is(err, txpool.ErrAlreadyKnown) {
-			if kinds[i] == types.BlobTxType {
+			if types.IsBlobTxType(kinds[i]) {
 				blobFetchHashes = append(blobFetchHashes, hash)
 			}
 			duplicate++
@@ -309,7 +309,7 @@ func (f *TxFetcher) Notify(peer string, version uint, kinds []byte, sizes []uint
 		}
 
 		unknownHashes = append(unknownHashes, hash)
-		if kinds[i] == types.BlobTxType {
+		if types.IsBlobTxType(kinds[i]) {
 			blobFetchHashes = append(blobFetchHashes, hash)
 		}
 
@@ -398,7 +398,7 @@ func (f *TxFetcher) Enqueue(peer string, version uint, txs []*types.Transaction,
 		)
 		if version >= eth.ETH72 {
 			for _, tx := range batch {
-				if tx.Type() == types.BlobTxType {
+				if tx.IsBlobTx() {
 					blobTxs = append(blobTxs, tx)
 				} else {
 					poolTxs = append(poolTxs, tx)
@@ -682,7 +682,7 @@ func (f *TxFetcher) loop() {
 
 				// Assign the current timestamp as the wait time, but for blob transactions,
 				// skip the wait time since they are only announced.
-				if ann.metas[i].kind != types.BlobTxType {
+				if !types.IsBlobTxType(ann.metas[i].kind) {
 					f.waittime[hash] = f.clock.Now()
 				} else {
 					hasBlob = true

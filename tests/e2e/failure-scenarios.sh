@@ -11,10 +11,15 @@
 #      32 KSR is swept to the execution layer every few minutes on a small network.
 #   3. two nodes down (50% online): blocks continue but finality must stop;
 #      after restart finality must resume.
+#   4. the whole network stopped at once, for FULL_RESTART_OUTAGE seconds
+#      (default two epochs), then started together: every node must leave
+#      initial sync with no peer ahead of it ("No peer is ahead of this node"),
+#      blocks must follow the old head, and finality must resume. Before Phase 1b
+#      every node stayed in initial sync and the network needed a new genesis.
 #
-#   tests/e2e/failure-scenarios.sh [1] [2] [3]     (default: all three)
+#   tests/e2e/failure-scenarios.sh [1] [2] [3] [4]     (default: all four)
 set -uo pipefail
-RUN="${*:-1 2 3}"
+RUN="${*:-1 2 3 4}"
 want() { [[ " $RUN " == *" $1 "* ]]; }
 source "$(dirname "$0")/../../scripts/env.sh"
 source "$KSR_NET_ENV"
@@ -99,6 +104,40 @@ for n in 2 3 4; do
      "$(api "$n" /eth/v1/beacon/states/head/finality_checkpoints | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["finalized"]["root"])')" ]] \
     && ok "node$n agrees on the finalized checkpoint" || bad "node$n disagrees on the finalized checkpoint"
 done
+fi
+
+# ---------------------------------------------------------------- scenario 4
+if want 4; then
+OUTAGE="${FULL_RESTART_OUTAGE:-$(( 2 * EPOCH_SECS ))}"
+NODES=$(seq 1 "$NODE_COUNT")
+sync_field() { api "$1" /eth/v1/node/syncing | python3 -c "import json,sys; print(str(json.load(sys.stdin)['data']['$2']).lower())" 2>/dev/null || echo x; }
+head_root() { api "$1" /eth/v1/beacon/headers/head | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["root"])' 2>/dev/null || echo "none-$1"; }
+check_fin_any() { [[ $(fin 1) -ge 1 ]]; }
+wait_until $(( 4 * EPOCH_SECS )) check_fin_any || true
+F0=$(fin 1); S0=$(slot 1)
+MARK=()
+for n in $NODES; do MARK[$n]=$(wc -l < "$KSR_NETDIR/node$n/logs/cl.log" 2>/dev/null || echo 0); done
+log "SCENARIO 4: stopping the whole network at slot $S0 (finalized epoch $F0) for ${OUTAGE}s"
+"$NET" stop >/dev/null
+/bin/sleep "$OUTAGE"
+log "starting all $NODE_COUNT nodes together"
+"$NET" start >/dev/null
+all_synced() { for n in $NODES; do [[ $(sync_field "$n" is_syncing) == false ]] || return 1; done; }
+if wait_until 300 all_synced; then ok "every node left initial sync after the full restart"; else bad "nodes still in initial sync 5 minutes after the full restart"; fi
+ESCAPED=0
+for n in $NODES; do tail -n +$(( MARK[$n] + 1 )) "$KSR_NETDIR/node$n/logs/cl.log" | grep -q 'No peer is ahead of this node' && ESCAPED=$((ESCAPED+1)); done
+(( ESCAPED > 0 )) && ok "$ESCAPED node(s) stopped syncing with no peer ahead, then the others followed" || bad "no node logged 'No peer is ahead of this node'"
+at_head() { for n in $NODES; do [[ $(slot "$n") -gt $S0 ]] && [[ $(sync_field "$n" sync_distance) =~ ^[0-2]$ ]] || return 1; done; }
+if wait_until $(( 2 * EPOCH_SECS )) at_head; then ok "blocks follow the old head again (slot $S0 -> $(slot 1)), every node within 2 slots of the wall clock"; else bad "the chain did not resume (head slot $(slot 1))"; fi
+agree() { local r; r=$(head_root 1); for n in $NODES; do [[ $(head_root "$n") == "$r" ]] || return 1; done; }
+wait_until 60 agree && ok "all nodes agree on the head" || bad "nodes disagree on the head"
+OPT=0; for n in $NODES; do [[ $(sync_field "$n" is_optimistic) == false ]] || OPT=$((OPT+1)); done
+(( OPT == 0 )) && ok "no node is optimistic (the execution clients follow)" || bad "$OPT node(s) still optimistic"
+B=$(elblock 1); H=$(elhash 1 "$B"); SAME=1
+for n in $NODES; do [[ $(elhash "$n" "$B") == "$H" ]] || SAME=0; done
+(( SAME == 1 )) && ok "execution clients agree on block $B" || bad "execution clients disagree on block $B"
+check_fin_resumed() { [[ $(fin 1) -ge $(( F0 + 2 )) ]]; }
+if wait_until $(( 6 * EPOCH_SECS )) check_fin_resumed; then ok "finality resumed after the full restart ($F0 -> $(fin 1))"; else bad "finality did not resume after the full restart (still $(fin 1))"; fi
 fi
 
 log "$PASS passed, $FAIL failed"

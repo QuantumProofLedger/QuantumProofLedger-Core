@@ -69,6 +69,7 @@ var (
 	ErrLengthMismatch  = errors.New("pqvalidator: number of public keys and signatures differ")
 	ErrEmptyAggregate  = errors.New("pqvalidator: empty aggregate")
 	ErrInvalidSigInSet = errors.New("pqvalidator: invalid signature in set")
+	ErrWeakKey         = errors.New("pqvalidator: public key has t1 = 0, so anyone can sign for it")
 )
 
 // ID is the 32-byte fingerprint of a validator's public key.
@@ -140,9 +141,29 @@ func VerifyEntry(pub []byte, signingRoot [32]byte, entry []byte) error {
 	return Verify(pub, signingRoot, entry[IDLength:])
 }
 
-// Verify checks one signature over a signing root.
+// Verify checks one signature over a signing root. Like the consensus client,
+// it refuses a key whose t1 part (every byte after the 32-byte rho) is zero:
+// for such a key ML-DSA verification does not depend on the challenge, and a
+// signature on any message can be made without the secret key.
 func Verify(pub []byte, signingRoot [32]byte, sig []byte) error {
+	if Degenerate(pub) {
+		return ErrWeakKey
+	}
 	return pqsig.Verify(pub, signingRoot[:], sig, Context)
+}
+
+// Degenerate reports whether a public key of the right length has t1 = 0.
+// Key generation gives such a key with negligible probability.
+func Degenerate(pub []byte) bool {
+	if len(pub) != PublicKeyLength {
+		return false
+	}
+	for _, b := range pub[32:] {
+		if b != 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // Item is one (public key, signing root, signature) triple of a batch.

@@ -31,8 +31,9 @@ Temporary files go to `.tmp/` inside the project (override with `KSR_TMPDIR`).
 
 ```bash
 scripts/build.sh
-# bin/ksarovar          customised geth (reports "ksarovar ... 1.17.11-stable-ksr0.1.0", chain ID 8897)
-# bin/ksarovar-beacon   Prysm beacon node with post-quantum peer identities (scripts/build-prysm.sh)
+# bin/ksarovar          customised geth (reports "ksarovar ... 1.17.11-stable-ksr0.2.0", chain ID 8897)
+# bin/ksarovar-beacon   Prysm beacon node (scripts/build-prysm.sh), reports "Prysm/v7.3.2-ksr0.2.0/ksarovar-<patch id>"
+# bin/ksarovar-validator, ksarovar-prysmctl, ksarovar-valkeys   validator client and tools for ML-DSA-44 validators
 # bin/ksr-keygen, ksr-genesis, ksr-check, ksr-p2pkeys, ksr-wallet
 ```
 
@@ -50,7 +51,7 @@ source scripts/env.sh
 (cd execution/geth && ksr_go test -run '^$' -bench . ./crypto/pqsig/)                            # ML-DSA-44 sign/verify
 (cd execution/geth && ksr_go test ./cmd/geth/ ./cmd/utils/ ./node/ ./core/... ./eth/... ./miner/... ./p2p/... ./rpc/...)
 (cd tools && ksr_go test ./...)
-scripts/build-prysm.sh test           # beacon node: ML-DSA-44 peer IDs, certificates, refusal of classical peers
+scripts/build-prysm.sh test           # consensus client: peer identities, ML-DSA-44 validator signatures, pqblob, fraud proofs, fork choice, sync
 (cd contracts && HOME=$KSR_TOOLCHAIN/home ../bin/forge test)
 # against a running network:
 tests/e2e/rpc-contracts.sh            # RPC, propagation, post-quantum transactions, ECDSA rejection, contracts, precompile (43 checks)
@@ -58,7 +59,9 @@ tests/e2e/pq-verifier.sh              # Ksarovar Wallet message signatures verif
 tests/e2e/pq-p2p.sh                   # every node link post-quantum: hybrid key exchange, ML-DSA-44 identities from p2p.json (35 checks on 4 nodes)
 # browser wallet: npm test in the QuantumProofLedger-Wallet repository (see docs/WALLET.md §6)
 python3 -I tests/e2e/accounting.py    # exact KSR accounting
-tests/e2e/failure-scenarios.sh [1 2 3] # node failure, validator downtime, 50% outage (~1 h for all three)
+tests/e2e/failure-scenarios.sh [1 2 3 4] # node failure, validator downtime, 50% outage, whole network stopped (FULL_RESTART_OUTAGE seconds)
+tests/e2e/pq-blobs.sh                 # on a network with blobs (devnets/phase4b): type 0x11 transactions to finality, every stored cell checked
+tests/e2e/pq-fraud.sh                 # on devnets/phase4b: a dishonest proposer, fraud proofs, the block removed
 tests/e2e/new-validators.sh node5     # post-genesis validators: deposit -> active -> attestation rewards (~1.5 h)
 ```
 
@@ -67,7 +70,8 @@ tests/e2e/new-validators.sh node5     # post-genesis validators: deposit -> acti
 Every script below works on `configs/` and `secrets/`. With
 `KSR_PROFILE=devnets/NAME` it works on that folder instead (its own
 `values.env`, `generated/`, `validators/`, `secrets/` and `network/`); the
-Phase 3b devnet is `devnets/phase3b` ([its README](../devnets/phase3b/README.md)).
+Phase 3b devnet is `devnets/phase3b` ([its README](../devnets/phase3b/README.md)), and
+`devnets/phase4b` is a devnet with post-quantum blobs (POST-QUANTUM.md §15.5).
 
 ```bash
 scripts/gen-keys.sh            # refuses to overwrite; --force destroys and regenerates everything
@@ -104,7 +108,7 @@ scripts/net.sh start [N...]         # EL first, then beacon, then validator (def
 scripts/net.sh status               # el/cl/vc up, EL peers + block, CL peers + head slot, justified/finalized, wall-clock slot
 scripts/net.sh logs 2 cl            # tail node2 beacon log (el | cl | vc)
 scripts/net.sh stop [N...]          # validator → beacon → EL, graceful (SIGTERM, 30 s)
-scripts/net.sh restart 3            # restart a whole node
+scripts/net.sh restart 3            # restart a whole node (one at a time keeps finality going; a whole-network stop recovers by itself since ksr0.2.0)
 scripts/net.sh stop-vc 3 / start-vc 3   # validator client only (also stop-el/start-el, stop-cl/start-cl)
 scripts/net.sh peers [N...]         # rewrite EL static peers from p2p.json (no data wiped; applies on restart)
 scripts/net.sh show el|cl|vc N      # print the exact command line
@@ -139,8 +143,17 @@ Ports per node N (`BASE + (N−1)×10`, all on 127.0.0.1):
 Important flags (see `scripts/net.sh`):
 
 * EL: `--nodekeypq` (ML-DSA-44 node identity); `--nodiscover --netrestrict 127.0.0.1/32`, static/trusted peers and `ListenAddr` in `network/nodeN/el/ksarovar.toml`; `--http.api eth,net,web3,txpool` (no admin/debug over HTTP; admin is IPC-only); `--authrpc.addr 127.0.0.1` with a per-node JWT; `--miner.gasprice 1`; `--engine.maxreorgdepth 0` (ARCHITECTURE.md §7.5).
-* CL: `--no-discovery` plus `--peer` multiaddrs of the other nodes; persistent `--p2p-pq-priv-key` (ML-DSA-44 peer ID; `--p2p-priv-key` is the older secp256k1 key); `--supernode` (custody of all PeerDAS columns, so blob data stays available with only 3 peers); `--subscribe-all-subnets`; `--min-sync-peers 1` (after a restart, fetch the missing blocks before validating; 0 in a network of one node); `--suggested-fee-recipient` = the node's operator address.
+* CL: `--no-discovery` plus `--peer` multiaddrs of the other nodes; persistent `--p2p-pq-priv-key` (ML-DSA-44 peer ID; `--p2p-priv-key` is the older secp256k1 key); `--supernode` (custody of all PeerDAS columns, so blob data stays available with only 3 peers; with `SUPERNODES` in `values.env` only the listed nodes, the others sample their columns, POST-QUANTUM.md §15.3); `--subscribe-all-subnets`; `--min-sync-peers 1` (after a restart, fetch the missing blocks before validating; 0 in a network of one node); `--suggested-fee-recipient` = the node's operator address.
 * VC: Prysm wallet + password file, slashing-protection DB in `network/nodeN/vc`.
+
+### Post-quantum blobs
+
+A network has blob transactions (type `0x11`) only if its `values.env` sets
+`PQ_BLOB_TIME` (`genesis` or `genesis+<seconds>`) before `scripts/gen-genesis.sh`
+runs; the default network does not. `SUPERNODES="1 2"` makes only those nodes
+keep every column. Send a blob with `bin/ksr-wallet send-blob` and read it back
+from a beacon node with `/eth/v1/beacon/blobs/{block_id}`. Details and the
+devnet-only test switch `DEV_PQBLOB_CORRUPT`: POST-QUANTUM.md §15.
 
 ### Minimum priority fee
 

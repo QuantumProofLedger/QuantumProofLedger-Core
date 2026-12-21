@@ -121,6 +121,33 @@ func ValidateKsarovarChainConfig(c *ChainConfig) error {
 	if err := blobScheduleEqual(c.BlobScheduleConfig, want.BlobScheduleConfig); err != nil {
 		return fmt.Errorf("ksarovar: blobSchedule mismatch: %w", err)
 	}
+	if err := validatePQBlobTime(c, want); err != nil {
+		return err
+	}
+	return nil
+}
+
+// validatePQBlobTime checks the post-quantum blob fork (Phase 4a). Unlike the
+// other fork times it is not fixed by the binary while the embedded chain spec
+// leaves it unset: a network schedules it in its genesis file, the same file
+// every node is initialised with (and the consensus layer must run the Phase 4a
+// beacon node from then on). Once the chain spec sets it, it must match.
+func validatePQBlobTime(c, want *ChainConfig) error {
+	if want.PQBlobTime != nil {
+		if !uint64PtrEqual(c.PQBlobTime, want.PQBlobTime) {
+			return fmt.Errorf("ksarovar: pqBlobTime is %s, want %s", fmtUint64Ptr(c.PQBlobTime), fmtUint64Ptr(want.PQBlobTime))
+		}
+		return nil
+	}
+	if c.PQBlobTime == nil {
+		return nil
+	}
+	if c.PostQuantumTime == nil || *c.PQBlobTime < *c.PostQuantumTime {
+		return fmt.Errorf("ksarovar: pqBlobTime %d is before postQuantumTime %s", *c.PQBlobTime, fmtUint64Ptr(c.PostQuantumTime))
+	}
+	if c.OsakaTime == nil || *c.PQBlobTime < *c.OsakaTime {
+		return fmt.Errorf("ksarovar: pqBlobTime %d is before osakaTime %s", *c.PQBlobTime, fmtUint64Ptr(c.OsakaTime))
+	}
 	return nil
 }
 

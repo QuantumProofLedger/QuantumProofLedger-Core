@@ -77,7 +77,13 @@ Call `ksr_signPersonalMessage` on the wallet and verify the result with the
 
 ### Are blob transactions or EIP-7702 supported?
 
-No. Both are ECDSA-signed transaction formats, so they are disabled.
+Ethereum's versions are not: blob transactions (type 3) and EIP-7702 (type 4)
+are ECDSA-signed formats, so they are refused. Ksarovar has its own blob
+transaction, type `0x11`, signed with ML-DSA-44 and committed with hash-based
+commitments instead of KZG. It is valid only on networks that turn it on in
+their genesis; the default network does not. Send one with
+[`ksr-wallet send-blob`](reference/ksr-wallet-cli.md). EIP-7702 has no
+post-quantum form yet.
 
 ### Do block explorers work?
 
@@ -85,8 +91,8 @@ Yes. [Ksarovar Explorer](apps/explorer.md) runs entirely in the browser
 against any node and checks each transaction's ML-DSA-44 signature itself.
 
 Other explorers read the chain over standard JSON-RPC, and every read method
-works. They need to accept transaction type `0x10` and take the sender from
-`from`. See [JSON-RPC differences](reference/json-rpc.md#for-indexer-and-explorer-authors).
+works. They need to accept transaction types `0x10` (and `0x11` on networks
+with blobs) and take the sender from `from`. See [JSON-RPC differences](reference/json-rpc.md#for-indexer-and-explorer-authors).
 
 ### Is there a public testnet or faucet?
 

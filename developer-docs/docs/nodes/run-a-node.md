@@ -99,9 +99,13 @@ indexers and explorers.
 
 ## Operating rules
 
-* **Restart one node at a time.** If all nodes of a small network stop, even
-  for a few seconds, the beacon nodes can restart from an old checkpoint and
-  fail to continue.
+* **Restart one node at a time.** That keeps blocks and finality going. If
+  all nodes stop at once, nodes of version `ksr0.2.0` or later resume by
+  themselves within about a minute of being started again; older versions
+  could stay stuck.
+* **Upgrade all nodes together when a release changes a consensus rule.**
+  `ksr0.2.0` does (it refuses weak validator keys), so nodes before and after
+  it should not be mixed on one network.
 * Keep at least **two thirds of the stake online**. Below that, blocks are
   still produced but nothing is finalized.
 * Back up `secrets/` offline (especially validator mnemonics), never to the

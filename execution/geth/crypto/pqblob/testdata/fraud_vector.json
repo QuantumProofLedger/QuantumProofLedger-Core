@@ -1,0 +1,9 @@
+{
+  "description": "Ksarovar pqblob v2 blob fraud proof (Phase 4b). Blob: element i = SHA-256(\"ksarovar/pqblob/fraud-vector\" || uint32_be(i)) with the first byte zeroed. Commitment: of its extension with cell corrupt_cell's byte 31 XOR 1. Proof: the 64 data cells and extension_root || 192 zero bytes || G.",
+  "corrupt_cell": 77,
+  "commitment": "47273dd9df1402f1a944ce9a7e301a804bacdb0334d105f34988497b2d8b86aa00000000000000000000000000000000",
+  "versioned_hash": "11dc183e17a0b00ee0ff842f108d5c01803e80e1f9972187ea9baaaf92aacf4c",
+  "data_cells_sha256": "6bffc29a9859cf0f2d7f306131cfca4fdecd1192be7bfc3612c57dafdb8529ff",
+  "proof_sha256": "c54df03ba139d540c7a2be2a81eea70bb38609c0ebff0e3434934a5cdb360b20",
+  "extension_root": "ca421e00db877f6bdac6916bdf6dac8264daf8183d2076be967f4492400e48dc"
+}

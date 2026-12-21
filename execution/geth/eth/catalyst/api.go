@@ -38,6 +38,8 @@ import (
 	"github.com/ethereum/go-ethereum/core/txpool"
 	"github.com/ethereum/go-ethereum/core/txpool/blobpool"
 	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/crypto/kzg4844"
+	"github.com/ethereum/go-ethereum/crypto/pqblob"
 	"github.com/ethereum/go-ethereum/eth"
 	"github.com/ethereum/go-ethereum/eth/downloader"
 	"github.com/ethereum/go-ethereum/eth/ethconfig"
@@ -725,6 +727,12 @@ func (api *ConsensusAPI) getBlobs(ctx context.Context, hashes []common.Hash, v2 
 	if err != nil {
 		return nil, engine.InvalidParams.With(err)
 	}
+	// Ksarovar Phase 4a: post-quantum blobs (version 0x10 hashes) live in
+	// sidecars without proofs; their cell proofs are derived from the blob.
+	pqProofs, err := api.pqBlobs(ctx, hashes, blobs)
+	if err != nil {
+		return nil, engine.InvalidParams.With(err)
+	}
 	// Validate the blobs from the pool and assemble the response
 	res := make(engine.BlobAndProofListV2, len(hashes))
 	for i := range blobs {
@@ -742,6 +750,9 @@ func (api *ConsensusAPI) getBlobs(ctx context.Context, hashes []common.Hash, v2 
 		for _, proof := range proofs[i] {
 			cellProofs = append(cellProofs, proof[:])
 		}
+		if pqProofs[i] != nil {
+			cellProofs = pqProofs[i]
+		}
 		res[i] = &engine.BlobAndProofV2{
 			Blob:       blobs[i][:],
 			CellProofs: cellProofs,
@@ -756,6 +767,34 @@ func (api *ConsensusAPI) getBlobs(ctx context.Context, hashes []common.Hash, v2 
 		getBlobsRequestMiss.Inc(1)
 	}
 	return res, nil
+}
+
+// pqBlobs fills blobs[i] for the post-quantum (pqblob) versioned hashes among
+// hashes and returns their cell proofs; entries for other hashes stay nil.
+func (api *ConsensusAPI) pqBlobs(ctx context.Context, hashes []common.Hash, blobs []*kzg4844.Blob) ([][]hexutil.Bytes, error) {
+	out := make([][]hexutil.Bytes, len(hashes))
+	any := false
+	for _, h := range hashes {
+		if pqblob.IsValidVersionedHash(h[:]) {
+			any = true
+			break
+		}
+	}
+	if !any {
+		return out, nil
+	}
+	pq, commitments, _, err := api.eth.BlobCache().GetBlobs(ctx, hashes, types.BlobSidecarVersionPQ)
+	if err != nil {
+		return nil, err
+	}
+	for i := range pq {
+		if pq[i] == nil || !pqblob.IsValidVersionedHash(hashes[i][:]) {
+			continue
+		}
+		blobs[i] = pq[i]
+		out[i] = engine.PQCellProofs(pq[i], commitments[i])
+	}
+	return out, nil
 }
 
 // GetBlobsV4 returns cell-level blob data from the transaction pool.

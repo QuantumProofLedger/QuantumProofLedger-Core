@@ -11,7 +11,7 @@ package version
 import "github.com/ethereum/go-ethereum/version"
 
 // KsarovarWithMeta is the upstream version with the Ksarovar suffix,
-// e.g. "1.17.11-stable-ksr0.1.0".
+// e.g. "1.17.11-stable-ksr0.2.0".
 var KsarovarWithMeta = WithMeta + "-ksr" + version.KsarovarVersion
 
 // KsarovarWithCommit returns the client version advertised by Ksarovar nodes

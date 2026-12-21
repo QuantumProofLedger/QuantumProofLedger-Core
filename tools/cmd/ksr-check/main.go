@@ -189,6 +189,12 @@ func run(envPath, elPath, clCfgPath, clGenPath, depPath, infoOut string) error {
 	c.check(cfg["MAX_BLOBS_PER_BLOCK_ELECTRA"] == maxBlobs && cfg["BLOB_SCHEDULE"] == "[]" && !bpo,
 		"Blob limits agree (CL MAX_BLOBS_PER_BLOCK_ELECTRA == EL prague max, no BPO forks)", "CL %s/%s, EL %s bpo=%v", cfg["MAX_BLOBS_PER_BLOCK_ELECTRA"], cfg["BLOB_SCHEDULE"], maxBlobs, bpo)
 
+	wantPQBlob, err := env.PQBlobTime(el.Timestamp)
+	c.check(err == nil && ((wantPQBlob == nil && el.Config.PQBlobTime == nil) ||
+		(wantPQBlob != nil && el.Config.PQBlobTime != nil && *wantPQBlob == *el.Config.PQBlobTime)),
+		"EL pqBlobTime (post-quantum blobs, Phase 4a) matches values.env PQ_BLOB_TIME", "EL %v, values.env %q (%v)",
+		fmtTime(el.Config.PQBlobTime), env["PQ_BLOB_TIME"], err)
+
 	fmt.Println("Consensus identity")
 	c.check(cl.Version == 6, "CL genesis state uses the Fulu schema", "version=%d", cl.Version)
 	c.check(strings.EqualFold(b64hex(cl.Fork.Current), normHex(cfg["FULU_FORK_VERSION"])) && strings.EqualFold(b64hex(cl.Fork.Previous), normHex(cfg["ELECTRA_FORK_VERSION"])),
@@ -280,6 +286,9 @@ func run(envPath, elPath, clCfgPath, clGenPath, depPath, infoOut string) error {
 		fmt.Fprintf(&buf, "GENESIS_VALIDATORS_ROOT=0x%x\n", root)
 		fmt.Fprintf(&buf, "CHAIN_ID=%v\n", el.Config.ChainID)
 		fmt.Fprintf(&buf, "VALIDATORS=%d\n", len(cl.Validators))
+		if t := el.Config.PQBlobTime; t != nil {
+			fmt.Fprintf(&buf, "PQ_BLOB_TIME=%d\n", *t)
+		}
 		fmt.Fprintf(&buf, "GENESIS_STAKE_KSR=%s\n", netcfg.FormatKSR(clWei))
 		fmt.Fprintf(&buf, "EL_SUPPLY_KSR=%s\n", netcfg.FormatKSR(elWei))
 		if err := os.WriteFile(infoOut, buf.Bytes(), 0o644); err != nil {
@@ -290,4 +299,11 @@ func run(envPath, elPath, clCfgPath, clGenPath, depPath, infoOut string) error {
 		return fmt.Errorf("%d consistency check(s) failed", c.failed)
 	}
 	return nil
+}
+
+func fmtTime(t *uint64) string {
+	if t == nil {
+		return "unset"
+	}
+	return strconv.FormatUint(*t, 10)
 }

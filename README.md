@@ -20,6 +20,8 @@ finality.
 | 🔌 **Dapp-ready wallet** | [Ksarovar Wallet](docs/WALLET.md) browser extension (its own `QuantumProofLedger-Wallet` repository) with a standard Ethereum provider (EIP-1193 / EIP-6963) |
 | ✍️ **Post-quantum verification in contracts** | ML-DSA-44/65/87 precompiles plus a ready Solidity library |
 | 🔐 **Post-quantum links between nodes** | Hybrid ML-KEM-768 key exchange (Phase 2a) and ML-DSA-44 node identities (Phase 2b) on both P2P layers; peers without them are refused |
+| 🗳️ **Post-quantum validators** | Every validator signature is ML-DSA-44 (Phase 3b) |
+| 📦 **Blobs without KZG** | Type `0x11` blob transactions with hash-based commitments, sampling nodes and fraud proofs (Phase 4), on networks that turn them on |
 | ✅ **Tested end to end** | 43 node checks, 9 on-chain verifier checks, 35 node-link checks, 43 Ksarovar Wallet checks in real Chrome, finality confirmed |
 
 ---
@@ -185,18 +187,18 @@ flowchart LR
         M["Wallet message<br/>signatures"]
         L["Links between nodes: key exchange<br/>and identities (phase 2)"]
         V["Validator signatures<br/>ML-DSA-44 (phase 3b,<br/>new network)"]
+        B["Blob data: hash-based<br/>commitments, fraud proofs<br/>(phase 4)"]
     end
     subgraph NEXT["🛠️ Roadmap"]
-        R1b["Phase 1b: audit, hardening,<br/>public testnet"]
+        R1b["Phase 1b: audit, public<br/>testnet (hardening done)"]
         R3["Phase 3c: aggregation for<br/>large validator sets<br/>(prototype)"]
-        R4["Phase 4: data availability<br/>without KZG, blobs back"]
     end
-    NOW --> R1b --> R3 --> R4
+    NOW --> R1b --> R3
     style NOW fill:#dcf5e3,stroke:#1a7f37,color:#000
     style NEXT fill:#fff6e5,stroke:#b7791f,color:#000
 ```
 
-Details and the risk of each still-classical part: [docs/POST-QUANTUM.md](docs/POST-QUANTUM.md) §8 and §11; the node links (Phase 2): §12 and §13.
+Details and the risk of each still-classical part: [docs/POST-QUANTUM.md](docs/POST-QUANTUM.md) §8 and §11; the node links (Phase 2): §12 and §13; blobs (Phase 4): §15.
 
 **Phase 3: validator signatures are post-quantum**
 ([§14](docs/POST-QUANTUM.md#14-post-quantum-validator-signatures-phase-3)).
@@ -208,6 +210,21 @@ signatures do not aggregate, so this fits networks up to about 10,000 validators
 (`bin/ksr-attsim`); 3c, aggregation for larger sets, is a research prototype.
 A network created before 3b keeps BLS and runs with the Phase 2 binaries.
 
+**Phase 4: blobs without KZG**
+([§15](docs/POST-QUANTUM.md#15-post-quantum-blobs-data-availability-without-kzg-phase-4)).
+Blob transactions come back as type `0x11`, signed with ML-DSA-44. Their data is
+committed with SHA-256 Merkle trees and a fold check instead of KZG, so a node
+that keeps only some columns can check its cells, and full nodes send fraud
+proofs for data that is close to valid. A network turns blobs on in its genesis
+(`PQ_BLOB_TIME`); `devnets/phase4b` runs 2 full and 2 sampling nodes. The
+default network has no blobs.
+
+**Phase 1b: hardening** (in progress). Done: the network recovers by itself
+after every node was stopped, the consensus client's test suite runs on
+ML-DSA sizes again (bugs it found are fixed), weak validator keys are refused,
+and both clients report version `ksr0.2.0`. Open: external audit, public
+testnet, multi-server and long-running tests.
+
 ### Trade-offs, stated plainly
 
 * **Bigger transactions.** Post-quantum keys and signatures are large: ~3.8 KB
@@ -217,8 +234,10 @@ A network created before 3b keeps BLS and runs with the Phase 2 binaries.
 * **ECDSA wallets can't sign.** MetaMask, hardware wallets, `cast send`,
   `forge create` and Hardhat deployments are replaced by the Ksarovar Wallet
   and `ksr-wallet`. All of them can still *read* the chain.
-* **Blob (type 3) and EIP-7702 (type 4) transactions are unavailable**, because
-  both are ECDSA formats.
+* **Ethereum's blob (type 3) and EIP-7702 (type 4) transactions are
+  unavailable**, because both are ECDSA formats. Blobs exist as the
+  post-quantum type `0x11` on networks that turn them on; EIP-7702 has no
+  post-quantum form yet.
 
 ---
 
@@ -296,7 +315,7 @@ ksarovar/
 ├── bin/                   ksarovar, Prysm (beacon-chain, validator, prysmctl), ksarovar-beacon/-validator/
 │                          -prysmctl/-valkeys (ML-DSA validators, Phase 3b), forge/cast, tools
 ├── tools/                 Go tools: ksr-keygen, ksr-genesis, ksr-check, ksr-p2pkeys, ksr-wallet (CLI),
-│                          ksr-attsim (Phase 3 cost model), internal/pqkeystore, internal/netcfg,
+│                          (send, deploy, send-blob), ksr-attsim (Phase 3 cost model), internal/pqkeystore, internal/netcfg,
 │                          internal/pqvalidator (Phase 3 validator signatures),
 │                          internal/hbsig, internal/hashonion (Phase 3c prototypes) (+ tests)
 ├── configs/network/       values.env (single source of truth), allocations.json
@@ -306,6 +325,7 @@ ksarovar/
 ├── secrets/               private keys, mnemonics, passwords, JWT (mode 0700, never share)
 ├── network/nodeN/         runtime data and logs (el/, cl/, vc/, logs/)
 ├── devnets/phase3b/       a whole second network (KSR_PROFILE): ML-DSA validators, own ports
+├── devnets/phase4b/       a network with post-quantum blobs (2 full, 2 sampling nodes), own ports
 ├── contracts/             Solidity: guestbook example, KsarovarSignatures (ML-DSA verify library),
 │                          KsarovarDepositContract (ML-DSA validators, Phase 3b), Foundry tests
 ├── tests/e2e/             end-to-end scripts against the running network
@@ -348,5 +368,6 @@ to end ([TEST-REPORT.md](docs/TEST-REPORT.md)). **It is not production-ready
 yet.** Before a public launch, the items in [SECURITY.md](docs/SECURITY.md)
 must be completed: an external audit of the node changes and the wallet, gas
 re-benchmarks on production hardware, multi-machine deployment, and economic
-approval. Validator signatures are ML-DSA-44 on a Phase 3b network (not yet
-audited); see the roadmap above.
+approval. Validator signatures are ML-DSA-44 on a Phase 3b network, and
+blobs use hash-based commitments on networks that turn them on (Phase 4);
+neither is audited yet. See the roadmap above.

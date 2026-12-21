@@ -61,7 +61,7 @@ several minutes. It prints the version:
 
 ```
 Ksarovar
-Version: 1.17.11-stable-ksr0.1.0
+Version: 1.17.11-stable-ksr0.2.0
 Upstream go-ethereum: 1.17.11-stable
 Chain ID: 8897
 ```

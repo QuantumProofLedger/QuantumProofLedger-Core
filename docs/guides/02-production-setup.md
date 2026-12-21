@@ -245,12 +245,16 @@ the internet on that server. The node only offers the `eth`, `net`, `web3` and `
 ## Part 4 – Running it safely
 
 * **Restart one server at a time.** Wait until it has caught up (`net.sh status`) before the next.
-  **Never stop all nodes at once, not even briefly.** After a full stop (in testing, even
-  one of 10 seconds) the network may not restart on its own (guide 05).
+  Avoid stopping all nodes at once: finality pauses until they are back. Since
+  version `ksr0.2.0` the network does recover by itself after a full stop
+  (tested on one machine with outages of up to two epochs, guide 05); older
+  versions could stay stuck.
 * **One validator key = one running validator client.** When moving validators to another
   server, follow guide 05 "Move validators", including the slashing-protection export.
 * **Upgrades:** build the new version on each server (same SHA-256 everywhere),
-  then restart server by server.
+  then restart server by server. An upgrade that changes a consensus rule must
+  reach every server before it matters; for `ksr0.2.0` (refusal of weak
+  validator keys) upgrade all servers in one maintenance window.
 * **Backups:** the coordinator's `secrets/` (offline). Per server:
   `secrets/` and `network/nodeN/vc/` (the slashing-protection database). Chain data can always be re-synced.
 * **Monitoring:** each server serves metrics on `127.0.0.1:8080` (beacon) and

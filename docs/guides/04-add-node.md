@@ -67,7 +67,7 @@ scripts/net.sh restart 1      # wait until status shows node1 caught up, then:
 scripts/net.sh restart 2      # and so on
 ```
 
-Never restart all nodes at once (see guide 05).
+Restart one node at a time; that keeps finality going (see guide 05).
 
 ## Part B – On a real network (a new server)
 

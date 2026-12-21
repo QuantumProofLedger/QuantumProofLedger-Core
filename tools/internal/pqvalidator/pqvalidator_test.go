@@ -259,3 +259,18 @@ func BenchmarkSign(b *testing.B) {
 		}
 	}
 }
+
+func TestWeakKeyRefused(t *testing.T) {
+	pub := make([]byte, PublicKeyLength)
+	pub[0] = 0xc0 // any rho; t1 = 0
+	if !Degenerate(pub) {
+		t.Fatal("t1 = 0 not detected")
+	}
+	if err := Verify(pub, [32]byte{}, make([]byte, SignatureLength)); !errors.Is(err, ErrWeakKey) {
+		t.Fatalf("got %v, want ErrWeakKey", err)
+	}
+	pub[PublicKeyLength-1] = 1
+	if Degenerate(pub) {
+		t.Fatal("a key with a nonzero t1 byte is not degenerate")
+	}
+}

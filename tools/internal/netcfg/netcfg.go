@@ -62,6 +62,31 @@ func (e Env) Get(key string) (string, error) {
 	return v, nil
 }
 
+// PQBlobTime reads the optional PQ_BLOB_TIME (Phase 4a): when post-quantum
+// blob transactions (type 0x11, hash-based commitments) start. It is "genesis"
+// or "genesis+<seconds>"; unset or empty leaves pqBlobTime out of the config,
+// and the network then has no blobs at all.
+func (e Env) PQBlobTime(genesis uint64) (*uint64, error) {
+	v := strings.TrimSpace(e["PQ_BLOB_TIME"])
+	if v == "" {
+		return nil, nil
+	}
+	rest, ok := strings.CutPrefix(v, "genesis")
+	if !ok {
+		return nil, fmt.Errorf("values.env PQ_BLOB_TIME=%q: want genesis or genesis+<seconds>", v)
+	}
+	t := genesis
+	if rest != "" {
+		off, ok := strings.CutPrefix(rest, "+")
+		n, err := strconv.ParseUint(off, 10, 32)
+		if !ok || err != nil {
+			return nil, fmt.Errorf("values.env PQ_BLOB_TIME=%q: want genesis or genesis+<seconds>", v)
+		}
+		t += n
+	}
+	return &t, nil
+}
+
 // Uint returns a required unsigned integer value.
 func (e Env) Uint(key string) (uint64, error) {
 	v, err := e.Get(key)

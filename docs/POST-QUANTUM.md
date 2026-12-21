@@ -7,13 +7,14 @@ They are rejected by the transaction pool, by block validation and by the RPC.
 
 This document explains why, what was built, how it works byte for byte, how gas
 was priced, and what is still classical. For the browser wallet, see
-[WALLET.md](WALLET.md). For test results, see [TEST-REPORT.md](TEST-REPORT.md) §11–§12.
+[WALLET.md](WALLET.md). For test results, see [TEST-REPORT.md](TEST-REPORT.md) §11–§12
+(transactions) and §15–§21 (later phases).
 
 | | Before (Ethereum rules) | Ksarovar now |
 |---|---|---|
 | Account key | secp256k1 (ECDSA) | ML-DSA-44 (FIPS 204) |
 | Address | `keccak256(secp256k1 pubkey)[12:]` | `keccak256(ML-DSA-44 pubkey)[12:]` (still 20 bytes) |
-| Valid transaction types | legacy, 0x01, 0x02, 0x03, 0x04 | **only 0x10** |
+| Valid transaction types | legacy, 0x01, 0x02, 0x03, 0x04 | **only 0x10**, plus the blob type 0x11 on networks that enable it (§15) |
 | Signature in a transaction | 65 bytes (v, r, s) | 2,420-byte signature + 1,312-byte public key |
 | Plain transfer | 21,000 gas, ~110 bytes | 92,712 gas, ~3.8 KB |
 | Transfers per 60M-gas block | ~2,850 | ~647 |
@@ -118,9 +119,11 @@ blocks and receipts with two extra fields, `pqPublicKey` and `pqSignature`
 from parsing the field as an ECDSA signature.)
 
 **Not available.** Access lists in wallet-built transactions (the format
-supports them; the wallet does not build them yet), blob transactions (type 3)
-and EIP-7702 delegations (type 4). Both of the latter are ECDSA-signed
-formats, so they are invalid after the fork.
+supports them; the wallet does not build them yet), Ethereum's blob
+transactions (type 3) and EIP-7702 delegations (type 4). Both of the latter
+are ECDSA-signed formats, so they are invalid after the fork. Blobs come back
+in a post-quantum form, type `0x11` with hash-based commitments (§15), on
+networks that schedule `pqBlobTime`.
 
 Code: [`core/types/tx_pq.go`](../execution/geth/core/types/tx_pq.go),
 [`core/types/transaction_signing.go`](../execution/geth/core/types/transaction_signing.go),
@@ -138,6 +141,12 @@ Ksarovar sets it to `0`, so it is active from genesis
 | Ethereum rules; a type `0x10` transaction is invalid | Only type `0x10` is valid; legacy and types 1–4 are rejected (`transaction type not supported`) |
 | intrinsic gas as Ethereum | intrinsic gas + 71,712 (§5) |
 | Osaka precompiles | Osaka precompiles + ML-DSA precompiles at 0x12–0x14 |
+
+A second fork time, `pqBlobTime`, turns on post-quantum blob transactions
+(type `0x11`, §15). It must not be earlier than `postQuantumTime` or Osaka.
+Unlike the other fork times it is not fixed by the binary: a network sets it in
+its genesis file (`PQ_BLOB_TIME` in `values.env`), and a network that leaves it
+unset has no blobs. The default network leaves it unset.
 
 Signer selection: with `postQuantumTime = 0` the node uses a strict signer that
 knows only type `0x10`. A chain that schedules the fork later uses a
@@ -263,7 +272,7 @@ Code: [`tools/internal/pqkeystore`](../tools/internal/pqkeystore/pqkeystore.go).
 | P2P node identities | **ML-DSA-44** on both layers, next to the secp256k1 enode key on the execution layer | A configured peer cannot be impersonated. | **done (Phase 2b, §13)** |
 | Execution discovery packets and node records (ENR) | secp256k1 | A quantum attacker could forge the address of a node, which can isolate or disturb nodes that use discovery, but not impersonate a configured peer. Ksarovar nodes run with discovery off. | Needs a new discovery protocol: an ML-DSA-44 signature (2,420 bytes) fits neither a record (300 bytes) nor a packet (1,280 bytes). |
 | Engine API between EL and CL | HMAC-SHA256 JWT | Symmetric; quantum-safe with a 256-bit secret. | none needed |
-| KZG commitments (blobs) | BLS12-381 pairing | Blob transactions are disabled anyway (type 3 is ECDSA-signed). | Revisit with a hash-based data-availability design. |
+| Blob commitments | **SHA-256 Merkle tree + fold check** (pqblob v2) instead of KZG; the extension of a blob into cells is plain field arithmetic (Reed-Solomon), no pairing and no trusted setup | KZG is not used for type `0x11` blobs; Ethereum's type 3 stays invalid. Nodes that sample only some columns rely on fraud proofs from full nodes for data that is close to valid (§15.4). | **done (Phase 4, §15)**, on networks that set `pqBlobTime`; not audited |
 | Withdrawal credentials | 0x01 = execution address | The address is now an ML-DSA address, so withdrawals go to a post-quantum account. | done |
 | Addresses | 20 bytes | Finding two keys with the same address costs ~2⁸⁰ classically, ~2⁵³ with a quantum collision algorithm that needs impractical memory. Same margin as Ethereum. | Consider 32-byte addresses only if Ethereum does. |
 
@@ -274,7 +283,7 @@ Code: [`tools/internal/pqkeystore`](../tools/internal/pqkeystore/pqkeystore.go).
 | MetaMask, Rabby, Ledger and other Ethereum wallets | **Cannot send transactions.** They only sign ECDSA. Use the [Ksarovar Wallet](WALLET.md) browser extension. |
 | ethers.js / web3.js / viem in a dapp | Work through the Ksarovar Wallet provider (`eth_sendTransaction`). Local ECDSA signers (`new Wallet(privateKey)`) do not. |
 | `cast send`, `forge create`, `forge script --broadcast`, Hardhat deploy | Cannot sign. Use `ksr-wallet send / deploy` (`--artifact` takes a Foundry artifact). Compiling, testing and all read-only calls (`cast call`, `forge test`) work unchanged. |
-| Block explorers, indexers | Read type `0x10` transactions through standard RPC; they may need to know the new type and fields. |
+| Block explorers, indexers | Read type `0x10` and `0x11` transactions through standard RPC; they may need to know the new types and fields (`pqPublicKey`, `pqSignature`; for `0x11` also `maxFeePerBlobGas`, `blobVersionedHashes`). The Ksarovar explorer verifies both types in the browser. |
 | `scripts/deposit.sh` | Signs with `ksr-wallet`. |
 
 ## 10. Relation to Ethereum
@@ -291,10 +300,10 @@ None of the Ethereum drafts was scheduled for a fork at the time of writing.
 | Phase | Content | Status |
 |---|---|---|
 | 1 | ML-DSA-44 transactions and addresses, ECDSA rejected, ML-DSA-44/65/87 precompiles, keystores, CLI and browser wallets (Ksarovar Wallet 1.0), browser-only explorer, contract-based faucet, developer docs, whitepaper | **done** (2026-12-05) |
-| 1b | Hardening and public testnet: external audit of the fork, wallet and contracts, then a bug bounty; re-benchmark gas on production hardware; multi-server, long-running and failure testing; public testnet with RPC, explorer and faucet; version bump (go-ethereum, Prysm, `ksr0.2.0`); final token economics | next |
+| 1b | Hardening and public testnet: external audit of the fork, wallet and contracts, then a bug bounty; re-benchmark gas on production hardware; multi-server, long-running and failure testing; public testnet with RPC, explorer and faucet; version bump (go-ethereum, Prysm, `ksr0.2.0`); final token economics | **in progress.** Done (2026-12-20): recovery after a whole-network stop, the consensus client's test suite brought back to ML-DSA sizes (bugs found and fixed: TEST-REPORT §21), refusal of weak validator keys (§14.2), version `ksr0.2.0` on both clients. Open: audit and bug bounty, gas benchmark on production hardware, multi-server and long-running tests, public testnet, final token economics |
 | 2 | Post-quantum networking. **2a** hybrid key exchange: secp256k1 + ML-KEM-768 RLPx handshake (EL devp2p), libp2p over QUIC with TLS 1.3 X25519 + ML-KEM-768 (CL), §12. **2b** ML-DSA-44 node identities: proven in the RLPx handshake and pinned in the peer list (EL), ML-DSA-44 peer IDs and no classical connections (CL, patched Prysm), §13 | **done** (2a 2026-12-12, 2b 2026-12-16); not audited |
 | 3 | Post-quantum validator signatures, §14. **3a** ML-DSA-44 validator keys and signature formats, code in the tools and the consensus client (Prysm patch), shared test vector, bandwidth model `ksr-attsim`. **3b** every validator signature is ML-DSA-44 (entries with validator IDs, ML-DSA deposit contract, validator keys and keystores, devnet `devnets/phase3b`). **3c** aggregation for large validator sets (hash-based signatures and proofs, hash-onion RANDAO) | **3a, 3b done** (2026-12-18, re-genesis, not audited); **3c prototype** (research code and cost model) |
-| 4 | Data availability without KZG, then re-enable blobs | research |
+| 4 | Data availability without KZG, §15. **4a** post-quantum blob transactions (type `0x11`, ML-DSA-44 signed) with hash-based commitments; every node keeps all the data. **4b** commitments that a node holding a single cell can check (pqblob v2), nodes that only sample columns, and fraud proofs gossiped by full nodes | **4a, 4b done** (2026-12-20, devnets `phase4a` and `phase4b`); not audited; Gloas not adapted |
 
 The same phases appear in the developer docs (`docs/roadmap.md`), the website
 roadmap, the whitepaper (§09) and the future-scope backlog (`06-protocol-roadmap.md`).
@@ -588,6 +597,17 @@ aggregate      = zero or more entries, sorted by validator ID, one per signer
   once, even when it holds several seats (sync committee) or is counted twice.
   The encoding of a set of signatures is therefore unique, and two aggregates
   of the same signers are byte-identical.
+* **Weak keys are refused** (Phase 1b, 2026-12-20). An ML-DSA-44 public key is
+  `rho || t1`. If every byte of `t1` (bytes 32–1,311) is zero, verification
+  computes `w' = A·z` without the challenge, so anyone can sign any message for
+  that key without its secret key (`z = 0`, no hints,
+  `c~ = H(mu || w1Encode(0))`). Such keys are refused when parsed, alone or in an
+  aggregate, the way Ethereum refuses the BLS key at infinity (the consensus
+  client returns `ErrInfinitePubKey`). Key generation never gives one in
+  practice, so the rule removes nothing honest; but it is a consensus rule, so
+  all nodes of a network must run it (version `ksr0.2.0`). Test:
+  `crypto/pqvalidator/ksarovar_weakkey_test.go` forges a signature for such a
+  key and checks that it is refused.
 * **Public key aggregates** (Prysm's `AggregatePublicKeys`) are lists of keys.
   Two lists are equal when they hold the same keys, in any order, as with a
   BLS aggregate point.
@@ -774,3 +794,183 @@ production-ready form: SHA-256 is expensive to prove, which is why Ethereum's
 leanSig uses Poseidon2. 3c therefore waits for Lean consensus to settle the
 hash function and the proof system; the prototypes give the numbers to compare
 against.
+
+## 15. Post-quantum blobs: data availability without KZG (Phase 4)
+
+Ethereum's blobs are committed with KZG, which rests on BLS12-381 pairings and
+falls to a quantum computer. Ksarovar keeps the data layout of PeerDAS
+(EIP-7594): a blob of 4,096 field elements is extended by a Reed-Solomon code
+into 128 cells of 2,048 bytes, and cell *j* of every blob of a block forms
+column *j*. That extension is plain field arithmetic over the BLS12-381 scalar
+field: no pairing and no trusted-setup secret, so it stays sound against a
+quantum attacker. Only the commitment and the cell proofs change, and the
+transaction that carries blobs is signed with ML-DSA-44.
+
+Phase 4 came in two steps, both on 2026-12-20:
+
+* **4a**: blob transactions of type `0x11` and hash-based commitments. Every
+  beacon node kept all 128 columns and rebuilt the commitments from the data.
+* **4b**: commitments that a node holding a single cell can check (pqblob v2),
+  nodes that keep only some columns, and fraud proofs from the nodes that keep
+  them all. pqblob v2 replaced the 4a format; the `devnets/phase4a` network
+  cannot be read by the current binaries.
+
+### 15.1 Blob transactions (type `0x11`)
+
+A type `0x11` transaction has the fields and fee rules of an EIP-4844 blob
+transaction and the authentication of a type `0x10` transaction:
+
+```
+signed message = keccak256(0x11 || rlp([chainId, nonce, maxPriorityFeePerGas, maxFeePerGas,
+                                        gas, to, value, data, accessList,
+                                        maxFeePerBlobGas, blobVersionedHashes, publicKey]))
+signature      = ML-DSA-44.Sign(sk, signed message, context = "ksarovar/tx/v1")
+network form   = 0x11 || rlp([[fields..., publicKey, signature], 0x10, blobs, commitments, proofs])
+```
+
+* `to` must be set: blob transactions cannot create contracts.
+* In the network form (pool and peer-to-peer), the sidecar version is `0x10`
+  and `proofs` must be empty: every node that receives the blobs recomputes the
+  commitments and the cell proofs itself.
+* Blob gas and the blob base fee work as on Ethereum (131,072 blob gas per
+  blob; Prague limits, at most 9 blobs per block), and the blob fee is burned.
+* The pool refuses a blob that does not match its commitment and a commitment
+  with non-zero padding bytes.
+* JSON-RPC shows `maxFeePerBlobGas`, `blobVersionedHashes`, `pqPublicKey` and
+  `pqSignature`; receipts have `blobGasUsed` and `blobGasPrice`.
+* Sending: `ksr-wallet send-blob` (`--text`, `--file` or `--random N`, and
+  `--to`). The browser wallet does not build blob transactions.
+
+Code: [`core/types/tx_pqblob.go`](../execution/geth/core/types/tx_pqblob.go),
+[`crypto/pqblob`](../execution/geth/crypto/pqblob/pqblob.go).
+
+### 15.2 Commitments and cell proofs (pqblob v2)
+
+```
+leaf_j     = SHA-256(0x00 || cell_j)                  j = 0..127
+node       = SHA-256(0x01 || left || right)
+cellsRoot  = Merkle root of leaf_0..leaf_127           (7 levels)
+beta       = FoldChallenge(cellsRoot)                  (Fiat-Shamir)
+G          = the folds of cells 0..63 at beta          (64 field elements, 2,048 bytes)
+commitment = SHA-256(0x03 || cellsRoot || SHA-256(0x02 || G)) || 16 zero bytes   (48 bytes)
+proof_j    = 7 sibling hashes of leaf_j, bottom-up || G                          (2,272 bytes)
+versioned  = 0x11 || SHA-256(commitment)[1:]
+```
+
+* The commitment keeps KZG's 48 bytes, so block bodies, the Engine API and the
+  transaction's network form keep their shape. Versioned hashes start with
+  `0x11` (KZG: `0x01`; pqblob v1 of Phase 4a: `0x10`).
+* **Checking one cell:** its Merkle path gives `cellsRoot`, which with `G` must
+  give the commitment, and the cell's fold must lie on `G`'s polynomial. A node
+  that holds only that cell can check all of this.
+* **Checking a whole blob:** a node that holds at least 64 of the 128 cells
+  rebuilds the extension and checks that the committed cells are a code word.
+* **Why the two agree:** if the committed cells are not a code word, some cell
+  fails its fold check, except with probability below 2⁻²⁴⁸ over `beta`. That
+  cell with its proof is a fraud proof anyone can check.
+* **Speed** (Apple M2, one core): about 65 ms to commit a blob, about 25 µs to
+  check one cell.
+* **Size:** a cell proof is 2,272 bytes against KZG's 48, so data columns are
+  about twice as large as in 4a, and the Engine API carries about 290 KB of
+  proofs per blob.
+* The execution client (`crypto/pqblob`) and the consensus client
+  (`beacon-chain/blockchain/kzg/pqblob.go` in the Prysm patch) check the same
+  test vectors (`testdata/pqblob_vector.json`, `testdata/fraud_vector.json`).
+
+### 15.3 Full nodes and sampling nodes
+
+* `SUPERNODES` in `values.env` lists the beacon nodes that keep all 128 columns
+  (`--supernode`). They check every blob as a whole. Unset, every node is a
+  supernode.
+* The other nodes keep their custody columns (16) and check each of their
+  cells against its commitment. A node that samples *k* cells of a blob whose
+  cells are a fraction *d* away from any valid code word catches it with
+  probability at least 1 − (1 − d)^k by itself.
+* Data that is only slightly wrong is caught by the full nodes, which send a
+  fraud proof (§15.4). A sampling node is therefore safe only if at least one
+  honest full node can reach it.
+* A sampling node that proposes a blob block stores all 128 columns of that
+  block, because it built them.
+
+### 15.4 Fraud proofs
+
+A full node that finds a block whose blob data does not match its commitments
+gossips a fraud proof on the topic `ksarovar_pq_fraud`. A fraud proof is a
+`DataColumnSidecar` of that block, so the block header, its proposer signature
+and the inclusion proof of the commitments are checked as for any column.
+There are two kinds:
+
+* **Cell proof** (column index below 128): a column as the proposer published
+  it, with a committed cell that fails its fold check. It is sent as soon as
+  the column arrives.
+* **Blob proof** (column index 128 + blob index, about 134 KB): the blob's 64
+  committed data cells plus the committed root of the other half. The receiver
+  rebuilds the extension and compares roots. This covers a proposer who
+  withholds the bad cells.
+
+A node that receives a valid proof marks the block invalid, removes it and
+everything built on it (also if it had already imported it), refuses it later,
+and forwards the proof. The invalid roots are saved next to the beacon
+database (`ksarovar-pq-invalid-roots`), so a restarted node does not import the
+block again. Two limits:
+
+* A block that a justified or finalized checkpoint descends from is not
+  removed; the node logs an error, because the network finalized invalid data.
+* Full nodes do not rebuild and re-gossip the columns of a blob that failed its
+  check, so honest nodes are not penalized for spreading bad data.
+
+### 15.5 Running a network with blobs
+
+* **Turn blobs on** in the network's `values.env`: `PQ_BLOB_TIME=genesis` or
+  `genesis+<seconds>`. `scripts/gen-genesis.sh` writes it into the genesis as
+  `pqBlobTime`, and `ksr-check` verifies it. Unset (the default network), there
+  are no blobs.
+* **Choose the full nodes:** `SUPERNODES="1 2"` (node numbers). Keep at least
+  two, on different operators.
+* **Example:** `devnets/phase4b` (4 nodes, `SUPERNODES="1 2"`):
+
+  ```bash
+  export KSR_PROFILE=devnets/phase4b
+  scripts/gen-keys.sh              # once: validator keys, P2P keys, JWT secrets
+  scripts/gen-genesis.sh           # a new network each time
+  scripts/net.sh init && scripts/net.sh start
+  tests/e2e/pq-blobs.sh            # blob transactions to finality
+  tests/e2e/pq-fraud.sh            # a dishonest proposer and a fraud proof
+  bin/ksr-wallet send-blob --dev dev --keys-file devnets/phase4b/secrets/devnet-private-keys.env \
+    --rpc http://127.0.0.1:20545 --to 0x000000000000000000000000000000000000dEaD --text "hello"
+  ```
+
+* **Read blobs** from a beacon node with `/eth/v1/beacon/blobs/{block_id}`.
+  The older `/eth/v1/beacon/blob_sidecars` endpoint needs KZG proofs and does
+  not work for these blobs.
+* **Test switch, never on a real network:** `DEV_PQBLOB_CORRUPT="N:CELL"` makes
+  `net.sh` start node N's execution client with
+  `KSAROVAR_DEV_CORRUPT_PQBLOB_CELL=CELL`. That node then accepts and proposes
+  blobs whose commitment covers one changed cell (with
+  `ksr-wallet send-blob --dev-corrupt-cell`), to test fraud proofs. It is
+  compiled into the normal binaries.
+
+### 15.6 Tests
+
+* Execution client: `crypto/pqblob`, `core/types`, the blob pool, miner,
+  Engine API and RPC packages.
+* Consensus client: `beacon-chain/blockchain/kzg`, `core/peerdas`, fork choice
+  and `blockchain` (in `scripts/build-prysm.sh test`).
+* End to end: [`tests/e2e/pq-blobs.sh`](../tests/e2e/pq-blobs.sh) (blob
+  transactions from pool to finality, every stored cell re-checked by a
+  separate Python implementation) and
+  [`tests/e2e/pq-fraud.sh`](../tests/e2e/pq-fraud.sh) (a dishonest proposer, a
+  fraud proof, and the block removed by the sampling node).
+* Results: [TEST-REPORT.md](TEST-REPORT.md) §19–§20.
+
+### 15.7 What Phase 4 does not cover
+
+* **Gloas.** The Gloas fork still uses 48-byte KZG proofs. Do not schedule it on
+  a network with blobs.
+* **KZG-only features:** `/eth/v1/beacon/blob_sidecars` and Prysm's
+  reconstruction of EIP-4844 blob sidecars.
+* **Generated code:** Prysm's protobuf descriptors were not regenerated for
+  the new proof size. The generated SSZ code was changed by hand, and the
+  encoding tests pass.
+* **Review:** the fold check and its soundness bound have not been reviewed by
+  anyone outside the project.

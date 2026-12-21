@@ -27,6 +27,7 @@ import (
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/core/vm"
 	"github.com/ethereum/go-ethereum/crypto/kzg4844"
+	"github.com/ethereum/go-ethereum/crypto/pqblob"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/params"
 	"github.com/holiman/uint256"
@@ -86,8 +87,13 @@ func ValidateTransaction(tx *types.Transaction, head *types.Header, signer types
 	}
 	// Ksarovar post-quantum fork: from activation on, only ML-DSA-44 signed
 	// transactions are valid; before it, the post-quantum type is not.
-	if rules.IsPostQuantum && tx.Type() != types.PQTxType {
+	// From the post-quantum blob fork on (Phase 4a), post-quantum blob
+	// transactions are valid too.
+	if rules.IsPostQuantum && tx.Type() != types.PQTxType && !(rules.IsPQBlob && tx.Type() == types.PQBlobTxType) {
 		return fmt.Errorf("%w: type %d rejected, only post-quantum (type %d, ML-DSA-44) transactions are valid after the post-quantum fork", core.ErrTxTypeNotSupported, tx.Type(), types.PQTxType)
+	}
+	if !rules.IsPQBlob && tx.Type() == types.PQBlobTxType {
+		return fmt.Errorf("%w: type %d rejected, pool not yet in the post-quantum blob fork", core.ErrTxTypeNotSupported, tx.Type())
 	}
 	if !rules.IsPostQuantum && tx.Type() == types.PQTxType {
 		return fmt.Errorf("%w: type %d rejected, pool not yet in the post-quantum fork", core.ErrTxTypeNotSupported, tx.Type())
@@ -144,7 +150,7 @@ func ValidateTransaction(tx *types.Transaction, head *types.Header, signer types
 	if tx.GasTipCapIntCmp(opts.MinTip) < 0 {
 		return fmt.Errorf("%w: gas tip cap %v, minimum needed %v", ErrTxGasPriceTooLow, tx.GasTipCap(), opts.MinTip)
 	}
-	if tx.Type() == types.BlobTxType {
+	if tx.IsBlobTx() {
 		return validateBlobSidecar(tx, head, opts)
 	}
 	if tx.Type() == types.SetCodeTxType {
@@ -174,11 +180,40 @@ func validateBlobSidecar(tx *types.Transaction, head *types.Header, opts *Valida
 	if len(hashes) == 0 {
 		return errors.New("blobless blob transaction")
 	}
-	if err := sidecar.ValidateBlobCommitmentHashes(hashes); err != nil {
-		return err
-	}
 	if len(hashes) > opts.MaxBlobCount {
 		return fmt.Errorf("%w: blob count %v, limit %v", ErrTxBlobLimitExceeded, len(hashes), opts.MaxBlobCount)
+	}
+	if tx.Type() == types.PQBlobTxType {
+		// Ksarovar Phase 4a: hash-based commitments, no proofs. The blobs (if
+		// present here; on eth/72 they arrive as cells, see ValidateCells) are
+		// checked against the commitments by recomputing them.
+		if sidecar.Version != types.BlobSidecarVersionPQ {
+			return fmt.Errorf("%w: unexpected sidecar version, want: %d, got: %d", ErrSidecarFormatError, types.BlobSidecarVersionPQ, sidecar.Version)
+		}
+		if len(sidecar.Proofs) != 0 {
+			return fmt.Errorf("%w: post-quantum blob sidecar carries %d proofs, want none", ErrSidecarFormatError, len(sidecar.Proofs))
+		}
+		if err := sidecar.ValidateBlobCommitmentHashes(hashes); err != nil {
+			return err
+		}
+		if len(sidecar.Blobs) != 0 {
+			if len(sidecar.Blobs) != len(sidecar.Commitments) {
+				return fmt.Errorf("%w: %d blobs for %d commitments", ErrSidecarFormatError, len(sidecar.Blobs), len(sidecar.Commitments))
+			}
+			for i := range sidecar.Blobs {
+				if err := pqblob.VerifyBlob(&sidecar.Blobs[i], sidecar.Commitments[i]); err != nil {
+					// Devnet test hook (pqblob.DevCorruptEnv): admit a corrupted commitment.
+					if pqblob.DevAcceptCorrupt(&sidecar.Blobs[i], sidecar.Commitments[i]) {
+						continue
+					}
+					return fmt.Errorf("%w: blob %d: %v", ErrKZGVerificationError, i, err)
+				}
+			}
+		}
+		return nil
+	}
+	if err := sidecar.ValidateBlobCommitmentHashes(hashes); err != nil {
+		return err
 	}
 	if sidecar.Version != types.BlobSidecarVersion1 {
 		return fmt.Errorf("%w: unexpected sidecar version, want: %d, got: %d", ErrSidecarFormatError, types.BlobSidecarVersion1, sidecar.Version)
@@ -204,6 +239,9 @@ func ValidateCells(sidecar *types.BlobTxCellSidecar) error {
 	if blobCount != len(sidecar.Commitments) {
 		return fmt.Errorf("invalid number of %d blobs compared to %d commitments", blobCount, len(sidecar.Commitments))
 	}
+	if sidecar.Version == types.BlobSidecarVersionPQ {
+		return validateCellsPQ(sidecar)
+	}
 	if len(sidecar.Proofs) != len(sidecar.Commitments)*kzg4844.CellProofsPerBlob {
 		return fmt.Errorf("invalid number of %d proofs compared to %d commitments", len(sidecar.Proofs), len(sidecar.Commitments))
 	}
@@ -224,6 +262,55 @@ func validateCellsOsaka(sidecar *types.BlobTxCellSidecar) error {
 	}
 	if err := kzg4844.VerifyCells(sidecar.Cells, sidecar.Commitments, cellProofs, sidecar.Custody.Indices()); err != nil {
 		return fmt.Errorf("%w: %v", ErrKZGVerificationError, err)
+	}
+	return nil
+}
+
+// validateCellsPQ checks the cells of a post-quantum blob transaction (Phase
+// 4a). There are no cell proofs: the node needs the data half of every blob
+// (cells 0..63, which are the blob itself), recomputes each commitment from it,
+// and checks every extension cell it holds against the recomputed extension.
+// This covers the code word as well, so it is stronger than per-cell proofs.
+func validateCellsPQ(sidecar *types.BlobTxCellSidecar) error {
+	if len(sidecar.Proofs) != 0 {
+		return fmt.Errorf("post-quantum blob sidecar carries %d proofs, want none", len(sidecar.Proofs))
+	}
+	indices := sidecar.Custody.Indices()
+	if len(indices) < kzg4844.DataPerBlob {
+		return fmt.Errorf("post-quantum blob transactions need the full blob: custody holds %d cells, want at least %d", len(indices), kzg4844.DataPerBlob)
+	}
+	for i := 0; i < kzg4844.DataPerBlob; i++ {
+		if indices[i] != uint64(i) {
+			return fmt.Errorf("post-quantum blob transactions need the data cells 0..%d, cell %d missing", kzg4844.DataPerBlob-1, i)
+		}
+	}
+	perBlob := len(indices)
+	for b := range sidecar.Commitments {
+		cells := sidecar.Cells[b*perBlob : (b+1)*perBlob]
+		var blob kzg4844.Blob
+		for i := 0; i < kzg4844.DataPerBlob; i++ {
+			copy(blob[i*len(kzg4844.Cell{}):], cells[i][:])
+		}
+		ext, err := pqblob.ComputeCells(&blob)
+		if err != nil {
+			return fmt.Errorf("%w: blob %d: %v", ErrKZGVerificationError, b, err)
+		}
+		for j := kzg4844.DataPerBlob; j < perBlob; j++ {
+			if ext[indices[j]] != cells[j] {
+				return fmt.Errorf("%w: blob %d: cell %d is not the extension of the blob", ErrKZGVerificationError, b, indices[j])
+			}
+		}
+		c, err := pqblob.CommitCells(ext)
+		if err != nil {
+			return err
+		}
+		if c != sidecar.Commitments[b] {
+			// Devnet test hook (pqblob.DevCorruptEnv): admit a corrupted commitment.
+			if pqblob.DevAcceptCorrupt(&blob, sidecar.Commitments[b]) {
+				continue
+			}
+			return fmt.Errorf("%w: blob %d: %v", ErrKZGVerificationError, b, pqblob.ErrBadCommitment)
+		}
 	}
 	return nil
 }

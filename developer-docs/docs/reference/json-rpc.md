@@ -64,7 +64,7 @@ with `"type": "0x10"`.
 
 | Method | Behaviour |
 |---|---|
-| `eth_sendRawTransaction` | Accepts only type `0x10` transactions (see [encoding](../concepts/transactions.md)). Any other type returns error `-32000` `transaction type not supported: type N rejected, only post-quantum (type 16, ML-DSA-44) transactions are valid after the post-quantum fork`. |
+| `eth_sendRawTransaction` | Accepts only type `0x10` transactions (see [encoding](../concepts/transactions.md)), plus the blob type `0x11` in its network form on networks that turn blobs on. Any other type returns error `-32000` `transaction type not supported: type N rejected, only post-quantum (type 16, ML-DSA-44) transactions are valid after the post-quantum fork`. |
 | `eth_sendTransaction`, `eth_signTransaction`, `eth_sign` | Not useful on public nodes: nodes hold no unlocked accounts. Dapps call `eth_sendTransaction` on the **wallet**, which signs and submits a raw transaction. |
 
 Common errors from `eth_sendRawTransaction`:
@@ -103,7 +103,9 @@ about 13 minutes.
 
 ## For indexer and explorer authors
 
-* Accept transaction type `0x10`.
+* Accept transaction type `0x10`, and `0x11` (blob transactions: also
+  `maxFeePerBlobGas` and `blobVersionedHashes`, versioned hashes starting with
+  `0x11`; receipts carry `blobGasUsed` and `blobGasPrice`) on networks with blobs.
 * Use the node's `from`. Do not recompute the sender from `v, r, s`.
 * Expect ~3.8 KB per transaction in full-block responses, mostly
   `pqPublicKey` and `pqSignature`. Store them compressed or omit them from

@@ -335,7 +335,7 @@ func makeReceipt(evm *vm.EVM, result *ExecutionResult, statedb *state.StateDB, b
 	receipt.GasUsed = result.UsedGas
 	receipt.EffectiveGasPrice = evm.TxContext.GasPrice.ToBig()
 
-	if tx.Type() == types.BlobTxType {
+	if tx.IsBlobTx() {
 		receipt.BlobGasUsed = uint64(len(tx.BlobHashes()) * params.BlobTxBlobGasPerBlob)
 		receipt.BlobGasPrice = evm.Context.BlobBaseFee
 	}

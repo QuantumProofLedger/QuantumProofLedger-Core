@@ -241,12 +241,16 @@ cl_cmd() {
     --p2p-udp-port "$(port "$CL_P2P_UDP_PORT_BASE" "$n")"
     --p2p-quic-port "$(port "$CL_P2P_QUIC_PORT_BASE" "$n")"
     --p2p-max-peers 30 --min-sync-peers "$sync" --minimum-peers-per-subnet 0
-    --subscribe-all-subnets --supernode
+    --subscribe-all-subnets
     --rpc-host 127.0.0.1 --rpc-port "$(port "$CL_RPC_PORT_BASE" "$n")"
     --http-host 127.0.0.1 --http-port "$(port "$CL_GRPC_GATEWAY_PORT_BASE" "$n")"
     --monitoring-host 127.0.0.1 --monitoring-port "$(port "$CL_MONITORING_PORT_BASE" "$n")"
     --suggested-fee-recipient "$fee"
     --log-file "$d/logs/cl.log")
+  # --supernode: custody of all PeerDAS columns, and the full code word check of
+  # post-quantum blobs. SUPERNODES (values.env) lists the nodes that run so,
+  # default all; the others sample their columns (pqblob v2 checks, Phase 4b).
+  if [[ -z "${SUPERNODES:-}" || " $SUPERNODES " == *" $n "* ]]; then CMD+=(--supernode); fi
   # shellcheck disable=SC2206
   [[ -n "$EXTRA_CL_FLAGS" ]] && CMD+=($EXTRA_CL_FLAGS)
   return 0
@@ -275,7 +279,17 @@ vc_cmd() {
 }
 
 # The EL runs in its data dir (see the IPC note in el_cmd).
-start_el() { el_cmd "$1"; (cd "$NET/node$1/el" && exec nohup "${CMD[@]}" >> "$NET/node$1/logs/el.log" 2>&1) & echo $! > "$(pidfile "$1" el)"; }
+# Devnet test hook (Phase 4b fraud proofs, tests/e2e/pq-fraud.sh):
+# DEV_PQBLOB_CORRUPT="N:CELL" makes node N's execution client produce invalid
+# post-quantum blob commitments (KSAROVAR_DEV_CORRUPT_PQBLOB_CELL, see
+# crypto/pqblob/dev.go). Every other execution client runs without it.
+start_el() {
+  el_cmd "$1"
+  local hook=()
+  [[ "${DEV_PQBLOB_CORRUPT:-}" == "$1:"* ]] && hook=("KSAROVAR_DEV_CORRUPT_PQBLOB_CELL=${DEV_PQBLOB_CORRUPT#*:}")
+  (cd "$NET/node$1/el" && exec env -u KSAROVAR_DEV_CORRUPT_PQBLOB_CELL ${hook[@]+"${hook[@]}"} nohup "${CMD[@]}" >> "$NET/node$1/logs/el.log" 2>&1) &
+  echo $! > "$(pidfile "$1" el)"
+}
 start_cl() { cl_cmd "$1"; nohup "${CMD[@]}" > "$NET/node$1/logs/cl.stdout" 2>&1 & echo $! > "$(pidfile "$1" cl)"; }
 start_vc() {
   if ! has_validators "$1"; then echo "node$1: no validator wallet in secrets/validators/node$1, running without a validator client"; return 0; fi

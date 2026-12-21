@@ -16,6 +16,7 @@ ksr-wallet pubkey       KEY
 ksr-wallet send         KEY --to ADDR [--value V] [--data HEX] [--gas N] [--json]
 ksr-wallet deploy       KEY (--bytecode HEX | --artifact FOUNDRY.json) [--args HEX] [--value V]
 ksr-wallet sign-tx      KEY [--to ADDR] ...     print the signed raw transaction, do not send
+ksr-wallet send-blob    KEY --to ADDR (--text S | --file F | --random N) [--blob-fee-cap V]
 ksr-wallet sign-message KEY --msg HEX [--context S]
 ksr-wallet new          --keystore FILE --password-file FILE
 ```
@@ -81,6 +82,28 @@ bin/ksr-wallet deploy --dev dev --artifact out/MyToken.sol/MyToken.json \
 | `--artifact FILE` | Foundry artifact JSON; uses `bytecode.object` |
 | `--bytecode HEX` | Raw creation code (for Hardhat: the artifact's `bytecode` string) |
 | `--args HEX` | ABI-encoded constructor arguments, appended to the code |
+
+### `send-blob`
+
+Sends a post-quantum blob transaction (type `0x11`). Only on networks that turn
+blobs on in their genesis; the default network refuses it.
+
+```bash
+bin/ksr-wallet send-blob --dev dev --to 0xRecipient --text "hello"
+bin/ksr-wallet send-blob --dev dev --to 0xRecipient --file data.bin
+bin/ksr-wallet send-blob --dev dev --to 0xRecipient --random 3 --json
+```
+
+| Flag | Meaning |
+|---|---|
+| `--text S`, `--file F`, `--random N` | Blob payload: a text, the bytes of a file, or N blobs of random bytes |
+| `--blob-fee-cap V` | Max fee per blob gas (default: 2 × the blob base fee, at least 1 gwei) |
+| `--sign-only` | Print the signed transaction in its network form (with the blobs) instead of sending it |
+
+The tool computes the hash-based commitments and versioned hashes (starting
+with `0x11`) itself. With `--json` the output adds `blobCount`,
+`blobVersionedHashes` and `blobGasUsed`. `--dev-corrupt-cell` exists only for
+fraud-proof tests on a devnet; honest nodes refuse such transactions.
 
 ### `sign-tx`
 
