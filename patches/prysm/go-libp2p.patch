@@ -1,0 +1,571 @@
+--- a/core/crypto/key.go
++++ b/core/crypto/key.go
+@@ -24,6 +24,10 @@
+ 	Secp256k1
+ 	// ECDSA is an enum for the supported ECDSA key type
+ 	ECDSA
++
++	// MLDSA44 is an enum for the ML-DSA-44 key type (Ksarovar). Its value is
++	// the protobuf key type, see crypto.proto.
++	MLDSA44 = int(pb.KeyType_MLDSA44)
+ )
+ 
+ var (
+@@ -50,6 +54,7 @@
+ 	pb.KeyType_Ed25519:   UnmarshalEd25519PublicKey,
+ 	pb.KeyType_Secp256k1: UnmarshalSecp256k1PublicKey,
+ 	pb.KeyType_ECDSA:     UnmarshalECDSAPublicKey,
++	pb.KeyType_MLDSA44:   UnmarshalMLDSA44PublicKey,
+ }
+ 
+ // PrivKeyUnmarshallers is a map of unmarshallers by key type
+@@ -58,6 +63,7 @@
+ 	pb.KeyType_Ed25519:   UnmarshalEd25519PrivateKey,
+ 	pb.KeyType_Secp256k1: UnmarshalSecp256k1PrivateKey,
+ 	pb.KeyType_ECDSA:     UnmarshalECDSAPrivateKey,
++	pb.KeyType_MLDSA44:   UnmarshalMLDSA44PrivateKey,
+ }
+ 
+ // Key represents a crypto key that can be compared to another key
+@@ -113,6 +119,8 @@
+ 		return GenerateSecp256k1Key(src)
+ 	case ECDSA:
+ 		return GenerateECDSAKeyPair(src)
++	case MLDSA44:
++		return GenerateMLDSA44Key(src)
+ 	default:
+ 		return nil, nil, ErrBadKeyType
+ 	}
+--- a/core/crypto/key_to_stdlib.go
++++ b/core/crypto/key_to_stdlib.go
+@@ -4,6 +4,7 @@
+ 	"crypto"
+ 	"crypto/ecdsa"
+ 	"crypto/ed25519"
++	"crypto/mldsa"
+ 	"crypto/rsa"
+ 
+ 	"github.com/decred/dcrd/dcrec/secp256k1/v4"
+@@ -32,6 +33,13 @@
+ 		sPub := Secp256k1PublicKey(*p.PubKey())
+ 		return &sPriv, &sPub, nil
+ 
++	case *mldsa.PrivateKey:
++		if p.PublicKey().Parameters() != mldsa.MLDSA44() {
++			return nil, nil, ErrBadKeyType
++		}
++		k := &MLDSA44PrivateKey{sk: p}
++		return k, k.GetPublic(), nil
++
+ 	default:
+ 		return nil, nil, ErrBadKeyType
+ 	}
+@@ -52,6 +60,8 @@
+ 		return &p.k, nil
+ 	case *Secp256k1PrivateKey:
+ 		return p, nil
++	case *MLDSA44PrivateKey:
++		return p.sk, nil
+ 	default:
+ 		return nil, ErrBadKeyType
+ 	}
+@@ -72,6 +82,8 @@
+ 		return p.k, nil
+ 	case *Secp256k1PublicKey:
+ 		return p, nil
++	case *MLDSA44PublicKey:
++		return p.pk, nil
+ 	default:
+ 		return nil, ErrBadKeyType
+ 	}
+--- a/core/crypto/mldsa44.go
++++ b/core/crypto/mldsa44.go
+@@ -0,0 +1,95 @@
++package crypto
++
++import (
++	"crypto/mldsa"
++	"fmt"
++	"io"
++
++	"github.com/libp2p/go-libp2p/core/crypto/pb"
++)
++
++// mldsa44Context is the FIPS 204 context string of every signature made with a
++// libp2p ML-DSA-44 key. It keeps them apart from the other uses of ML-DSA in
++// Ksarovar (transactions, execution-layer node identities).
++const mldsa44Context = "ksarovar/libp2p/v1"
++
++// MLDSA44PrivateKey is an ML-DSA-44 (FIPS 204) private key. Its raw form is the
++// 32-byte seed.
++type MLDSA44PrivateKey struct {
++	sk *mldsa.PrivateKey
++}
++
++// MLDSA44PublicKey is an ML-DSA-44 public key. Its raw form is the 1312-byte
++// FIPS 204 encoding, so peer IDs hash it (SHA-256) instead of embedding it.
++type MLDSA44PublicKey struct {
++	pk *mldsa.PublicKey
++}
++
++// GenerateMLDSA44Key generates a new ML-DSA-44 key pair. The key always comes
++// from the system's random source.
++func GenerateMLDSA44Key(_ io.Reader) (PrivKey, PubKey, error) {
++	sk, err := mldsa.GenerateKey(mldsa.MLDSA44())
++	if err != nil {
++		return nil, nil, err
++	}
++	k := &MLDSA44PrivateKey{sk: sk}
++	return k, k.GetPublic(), nil
++}
++
++// UnmarshalMLDSA44PrivateKey returns a private key from its 32-byte seed.
++func UnmarshalMLDSA44PrivateKey(data []byte) (PrivKey, error) {
++	if len(data) != mldsa.PrivateKeySize {
++		return nil, fmt.Errorf("expected ML-DSA-44 seed size to be %d, got %d", mldsa.PrivateKeySize, len(data))
++	}
++	sk, err := mldsa.NewPrivateKey(mldsa.MLDSA44(), data)
++	if err != nil {
++		return nil, err
++	}
++	return &MLDSA44PrivateKey{sk: sk}, nil
++}
++
++// UnmarshalMLDSA44PublicKey returns a public key from its FIPS 204 encoding.
++func UnmarshalMLDSA44PublicKey(data []byte) (PubKey, error) {
++	if len(data) != mldsa.MLDSA44PublicKeySize {
++		return nil, fmt.Errorf("expected ML-DSA-44 public key size to be %d, got %d", mldsa.MLDSA44PublicKeySize, len(data))
++	}
++	pk, err := mldsa.NewPublicKey(mldsa.MLDSA44(), data)
++	if err != nil {
++		return nil, err
++	}
++	return &MLDSA44PublicKey{pk: pk}, nil
++}
++
++// Type returns the private key type.
++func (k *MLDSA44PrivateKey) Type() pb.KeyType { return pb.KeyType_MLDSA44 }
++
++// Raw returns the 32-byte seed.
++func (k *MLDSA44PrivateKey) Raw() ([]byte, error) { return k.sk.Bytes(), nil }
++
++// Equals compares two private keys.
++func (k *MLDSA44PrivateKey) Equals(o Key) bool { return basicEquals(k, o) }
++
++// Sign returns a signature of the data.
++func (k *MLDSA44PrivateKey) Sign(data []byte) ([]byte, error) {
++	return k.sk.Sign(nil, data, &mldsa.Options{Context: mldsa44Context})
++}
++
++// GetPublic returns the public key.
++func (k *MLDSA44PrivateKey) GetPublic() PubKey { return &MLDSA44PublicKey{pk: k.sk.PublicKey()} }
++
++// Type returns the public key type.
++func (k *MLDSA44PublicKey) Type() pb.KeyType { return pb.KeyType_MLDSA44 }
++
++// Raw returns the FIPS 204 encoding of the key.
++func (k *MLDSA44PublicKey) Raw() ([]byte, error) { return k.pk.Bytes(), nil }
++
++// Equals compares two public keys.
++func (k *MLDSA44PublicKey) Equals(o Key) bool { return basicEquals(k, o) }
++
++// Verify checks a signature of the data.
++func (k *MLDSA44PublicKey) Verify(data []byte, sig []byte) (bool, error) {
++	if len(sig) != mldsa.MLDSA44SignatureSize {
++		return false, fmt.Errorf("expected ML-DSA-44 signature size to be %d, got %d", mldsa.MLDSA44SignatureSize, len(sig))
++	}
++	return mldsa.Verify(k.pk, data, sig, &mldsa.Options{Context: mldsa44Context}) == nil, nil
++}
+--- a/core/crypto/mldsa44_test.go
++++ b/core/crypto/mldsa44_test.go
+@@ -0,0 +1,91 @@
++package crypto
++
++import (
++	"bytes"
++	"crypto/mldsa"
++	"testing"
++
++	"github.com/libp2p/go-libp2p/core/crypto/pb"
++)
++
++func TestMLDSA44(t *testing.T) {
++	priv, pub, err := GenerateKeyPair(MLDSA44, 0)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if priv.Type() != pb.KeyType_MLDSA44 || pub.Type() != pb.KeyType_MLDSA44 {
++		t.Fatal("wrong key type")
++	}
++	data := []byte("hello")
++	sig, err := priv.Sign(data)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if ok, err := pub.Verify(data, sig); !ok || err != nil {
++		t.Fatalf("valid signature refused: %v %v", ok, err)
++	}
++	if ok, _ := pub.Verify([]byte("hellO"), sig); ok {
++		t.Fatal("signature accepted for other data")
++	}
++	if ok, _ := pub.Verify(data, sig[:len(sig)-1]); ok {
++		t.Fatal("truncated signature accepted")
++	}
++	sig[7] ^= 1
++	if ok, _ := pub.Verify(data, sig); ok {
++		t.Fatal("modified signature accepted")
++	}
++
++	// Signatures of the same key for another purpose are not valid here.
++	std, err := PrivKeyToStdKey(priv)
++	if err != nil {
++		t.Fatal(err)
++	}
++	for _, context := range []string{"", "ksarovar/tx/v1", "ksarovar/rlpx/identity/v1"} {
++		other, err := std.(*mldsa.PrivateKey).Sign(nil, data, &mldsa.Options{Context: context})
++		if err != nil {
++			t.Fatal(err)
++		}
++		if ok, _ := pub.Verify(data, other); ok {
++			t.Fatalf("signature with context %q accepted", context)
++		}
++	}
++}
++
++func TestMLDSA44Marshal(t *testing.T) {
++	priv, pub, err := GenerateMLDSA44Key(nil)
++	if err != nil {
++		t.Fatal(err)
++	}
++	b, err := MarshalPrivateKey(priv)
++	if err != nil {
++		t.Fatal(err)
++	}
++	priv2, err := UnmarshalPrivateKey(b)
++	if err != nil || !priv.Equals(priv2) {
++		t.Fatalf("private key did not survive encoding: %v", err)
++	}
++	if b, err = MarshalPublicKey(pub); err != nil {
++		t.Fatal(err)
++	}
++	pub2, err := UnmarshalPublicKey(b)
++	if err != nil || !pub.Equals(pub2) {
++		t.Fatalf("public key did not survive encoding: %v", err)
++	}
++	raw, _ := pub.Raw()
++	// PublicKey{Type: 2308, Data: 1312 bytes}; ksr-p2pkeys builds the same bytes.
++	if want := append([]byte{0x08, 0x84, 0x12, 0x12, 0xa0, 0x0a}, raw...); !bytes.Equal(b, want) {
++		t.Fatalf("unexpected protobuf prefix %x", b[:6])
++	}
++	_, other, _ := GenerateMLDSA44Key(nil)
++	if pub.Equals(other) {
++		t.Fatal("different keys are equal")
++	}
++	for _, n := range []int{0, 31, 33, 1311, 1313} {
++		if _, err := UnmarshalMLDSA44PrivateKey(make([]byte, n)); err == nil {
++			t.Errorf("private key of %d bytes accepted", n)
++		}
++		if _, err := UnmarshalMLDSA44PublicKey(make([]byte, n)); err == nil {
++			t.Errorf("public key of %d bytes accepted", n)
++		}
++	}
++}
+--- a/core/crypto/pb/crypto.pb.go
++++ b/core/crypto/pb/crypto.pb.go
+@@ -1,7 +1,7 @@
+ // Code generated by protoc-gen-go. DO NOT EDIT.
+ // versions:
+ // 	protoc-gen-go v1.36.6
+-// 	protoc        v5.29.2
++// 	protoc        v4.25.1
+ // source: core/crypto/pb/crypto.proto
+ 
+ package pb
+@@ -28,21 +28,27 @@
+ 	KeyType_Ed25519   KeyType = 1
+ 	KeyType_Secp256k1 KeyType = 2
+ 	KeyType_ECDSA     KeyType = 3
++	// Ksarovar: ML-DSA-44 (FIPS 204). Not in the libp2p specs yet, so this is a
++	// private value: the TLS SignatureScheme code point of ML-DSA-44 (0x0904),
++	// far from the numbers libp2p may assign next.
++	KeyType_MLDSA44 KeyType = 2308
+ )
+ 
+ // Enum value maps for KeyType.
+ var (
+ 	KeyType_name = map[int32]string{
+-		0: "RSA",
+-		1: "Ed25519",
+-		2: "Secp256k1",
+-		3: "ECDSA",
++		0:    "RSA",
++		1:    "Ed25519",
++		2:    "Secp256k1",
++		3:    "ECDSA",
++		2308: "MLDSA44",
+ 	}
+ 	KeyType_value = map[string]int32{
+ 		"RSA":       0,
+ 		"Ed25519":   1,
+ 		"Secp256k1": 2,
+ 		"ECDSA":     3,
++		"MLDSA44":   2308,
+ 	}
+ )
+ 
+@@ -198,12 +204,13 @@
+ 	"\n" +
+ 	"PrivateKey\x12&\n" +
+ 	"\x04Type\x18\x01 \x02(\x0e2\x12.crypto.pb.KeyTypeR\x04Type\x12\x12\n" +
+-	"\x04Data\x18\x02 \x02(\fR\x04Data*9\n" +
++	"\x04Data\x18\x02 \x02(\fR\x04Data*G\n" +
+ 	"\aKeyType\x12\a\n" +
+ 	"\x03RSA\x10\x00\x12\v\n" +
+ 	"\aEd25519\x10\x01\x12\r\n" +
+ 	"\tSecp256k1\x10\x02\x12\t\n" +
+-	"\x05ECDSA\x10\x03B,Z*github.com/libp2p/go-libp2p/core/crypto/pb"
++	"\x05ECDSA\x10\x03\x12\f\n" +
++	"\aMLDSA44\x10\x84\x12B,Z*github.com/libp2p/go-libp2p/core/crypto/pb"
+ 
+ var (
+ 	file_core_crypto_pb_crypto_proto_rawDescOnce sync.Once
+--- a/core/crypto/pb/crypto.proto
++++ b/core/crypto/pb/crypto.proto
+@@ -9,6 +9,10 @@
+ 	Ed25519 = 1;
+ 	Secp256k1 = 2;
+ 	ECDSA = 3;
++	// Ksarovar: ML-DSA-44 (FIPS 204). Not in the libp2p specs yet, so this is a
++	// private value: the TLS SignatureScheme code point of ML-DSA-44 (0x0904),
++	// far from the numbers libp2p may assign next.
++	MLDSA44 = 2308;
+ }
+ 
+ message PublicKey {
+--- a/go.mod
++++ b/go.mod
+@@ -1,6 +1,6 @@
+ module github.com/libp2p/go-libp2p
+ 
+-go 1.26.0
++go 1.27
+ 
+ retract v0.26.1 // Tag was applied incorrectly due to a bug in the release workflow.
+ 
+--- a/p2p/security/tls/crypto.go
++++ b/p2p/security/tls/crypto.go
+@@ -4,6 +4,7 @@
+ 	"crypto"
+ 	"crypto/ecdsa"
+ 	"crypto/elliptic"
++	"crypto/mldsa"
+ 	"crypto/rand"
+ 	"crypto/tls"
+ 	"crypto/x509"
+@@ -18,6 +19,7 @@
+ 	"time"
+ 
+ 	ic "github.com/libp2p/go-libp2p/core/crypto"
++	"github.com/libp2p/go-libp2p/core/crypto/pb"
+ 	"github.com/libp2p/go-libp2p/core/peer"
+ 	"github.com/libp2p/go-libp2p/core/sec"
+ )
+@@ -86,7 +88,7 @@
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	return &Identity{
++	id := &Identity{
+ 		config: tls.Config{
+ 			MinVersion:         tls.VersionTLS13,
+ 			InsecureSkipVerify: true, // This is not insecure here. We will verify the cert chain ourselves.
+@@ -99,7 +101,13 @@
+ 			SessionTicketsDisabled: true,
+ 			KeyLogWriter:           config.KeyLogWriter,
+ 		},
+-	}, nil
++	}
++	if privKey.Type() == pb.KeyType_MLDSA44 {
++		// Ksarovar: a host with a post-quantum identity never falls back to a
++		// classical key exchange, in either direction.
++		id.config.CurvePreferences = []tls.CurveID{tls.X25519MLKEM768}
++	}
++	return id, nil
+ }
+ 
+ // ConfigForPeer creates a new single-use tls.Config that verifies the peer's
+@@ -206,6 +214,14 @@
+ 	if !valid {
+ 		return nil, errors.New("signature invalid")
+ 	}
++	if pubKey.Type() == pb.KeyType_MLDSA44 {
++		// Ksarovar: the host key only signs the certificate key; the connection
++		// itself is authenticated with the certificate key. A classical one would
++		// let a quantum attacker use the host's certificate.
++		if pk, ok := cert.PublicKey.(*mldsa.PublicKey); !ok || pk.Parameters() != mldsa.MLDSA44() {
++			return nil, errors.New("certificate key of an ML-DSA-44 host must be ML-DSA-44")
++		}
++	}
+ 	return pubKey, nil
+ }
+ 
+@@ -236,11 +252,20 @@
+ 	return pkix.Extension{Id: extensionID, Critical: extensionCritical, Value: value}, nil
+ }
+ 
+-// keyToCertificate generates a new ECDSA private key and corresponding x509 certificate.
++// newCertKey generates the key pair of the TLS certificate: ML-DSA-44 for a host
++// with an ML-DSA-44 key (Ksarovar), else ECDSA P-256.
++func newCertKey(sk ic.PrivKey) (crypto.Signer, error) {
++	if sk.Type() == pb.KeyType_MLDSA44 {
++		return mldsa.GenerateKey(mldsa.MLDSA44())
++	}
++	return ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
++}
++
++// keyToCertificate generates a new private key (see newCertKey) and corresponding x509 certificate.
+ // The certificate includes an extension that cryptographically ties it to the provided libp2p
+ // private key to authenticate TLS connections.
+ func keyToCertificate(sk ic.PrivKey, certTmpl *x509.Certificate) (*tls.Certificate, error) {
+-	certKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
++	certKey, err := newCertKey(sk)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+--- a/p2p/security/tls/mldsa44_test.go
++++ b/p2p/security/tls/mldsa44_test.go
+@@ -0,0 +1,134 @@
++package libp2ptls
++
++import (
++	"crypto/ecdsa"
++	"crypto/elliptic"
++	"crypto/mldsa"
++	"crypto/rand"
++	"crypto/tls"
++	"crypto/x509"
++	"net"
++	"testing"
++	"time"
++
++	ic "github.com/libp2p/go-libp2p/core/crypto"
++	"github.com/libp2p/go-libp2p/core/peer"
++
++	"github.com/stretchr/testify/require"
++)
++
++func pqHost(t *testing.T) (ic.PrivKey, peer.ID, *Identity) {
++	t.Helper()
++	sk, pk, err := ic.GenerateMLDSA44Key(nil)
++	require.NoError(t, err)
++	id, err := peer.IDFromPublicKey(pk)
++	require.NoError(t, err)
++	identity, err := NewIdentity(sk)
++	require.NoError(t, err)
++	return sk, id, identity
++}
++
++// tlsPair runs a TLS handshake and returns the result of both sides.
++func tlsPair(t *testing.T, client, server *tls.Config) (cs tls.ConnectionState, cerr, serr error) {
++	t.Helper()
++	ln, err := net.Listen("tcp", "127.0.0.1:0")
++	require.NoError(t, err)
++	defer ln.Close()
++	c, err := net.Dial("tcp", ln.Addr().String())
++	require.NoError(t, err)
++	defer c.Close()
++	s, err := ln.Accept()
++	require.NoError(t, err)
++	defer s.Close()
++	for _, conn := range []net.Conn{c, s} {
++		conn.SetDeadline(time.Now().Add(5 * time.Second))
++	}
++	done := make(chan struct{})
++	go func() {
++		defer close(done)
++		if serr = tls.Server(s, server).Handshake(); serr != nil {
++			s.Close()
++		}
++	}()
++	tc := tls.Client(c, client)
++	if cerr = tc.Handshake(); cerr != nil {
++		c.Close()
++	}
++	<-done
++	return tc.ConnectionState(), cerr, serr
++}
++
++// Two ML-DSA-44 hosts: hybrid key exchange, ML-DSA-44 certificates, both
++// authenticated.
++func TestMLDSA44Handshake(t *testing.T) {
++	_, id1, ident1 := pqHost(t)
++	_, id2, ident2 := pqHost(t)
++	cconf, ckey := ident1.ConfigForPeer(id2)
++	sconf, skey := ident2.ConfigForPeer("")
++	state, cerr, serr := tlsPair(t, cconf, sconf)
++	require.NoError(t, cerr)
++	require.NoError(t, serr)
++	require.Equal(t, tls.X25519MLKEM768, state.CurveID)
++	require.IsType(t, &mldsa.PublicKey{}, state.PeerCertificates[0].PublicKey)
++	require.True(t, id2.MatchesPublicKey(<-ckey))
++	require.True(t, id1.MatchesPublicKey(<-skey))
++}
++
++// A host that expects another peer ID refuses.
++func TestMLDSA44WrongPeer(t *testing.T) {
++	_, _, ident1 := pqHost(t)
++	_, _, ident2 := pqHost(t)
++	_, otherID, _ := pqHost(t)
++	cconf, _ := ident1.ConfigForPeer(otherID)
++	sconf, _ := ident2.ConfigForPeer("")
++	_, cerr, _ := tlsPair(t, cconf, sconf)
++	require.ErrorContains(t, cerr, "peer id mismatch")
++}
++
++// An ML-DSA-44 host refuses a peer that only offers classical key exchange.
++func TestMLDSA44RequiresHybrid(t *testing.T) {
++	_, _, pq := pqHost(t)
++	sk, _, err := ic.GenerateSecp256k1Key(rand.Reader)
++	require.NoError(t, err)
++	classical, err := NewIdentity(sk)
++	require.NoError(t, err)
++	old, _ := classical.ConfigForPeer("")
++	old.CurvePreferences = []tls.CurveID{tls.X25519}
++	conf, _ := pq.ConfigForPeer("")
++	_, cerr, serr := tlsPair(t, old, conf)
++	require.Error(t, cerr)
++	require.Error(t, serr)
++	_, cerr, serr = tlsPair(t, conf, old)
++	require.Error(t, cerr)
++	require.Error(t, serr)
++}
++
++// The attack that an ML-DSA host key alone would not stop: a certificate that
++// is signed by the host but carries a classical key, which a quantum attacker
++// could break and reuse.
++func TestMLDSA44ClassicalCertificateKey(t *testing.T) {
++	sk, _, _ := pqHost(t)
++	certKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
++	require.NoError(t, err)
++	ext, err := GenerateSignedExtension(sk, certKey.Public())
++	require.NoError(t, err)
++	tmpl, err := certTemplate()
++	require.NoError(t, err)
++	tmpl.ExtraExtensions = append(tmpl.ExtraExtensions, ext)
++	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, certKey.Public(), certKey)
++	require.NoError(t, err)
++	cert, err := x509.ParseCertificate(der)
++	require.NoError(t, err)
++	_, err = PubKeyFromCertChain([]*x509.Certificate{cert})
++	require.ErrorContains(t, err, "must be ML-DSA-44")
++}
++
++// Certificates of other key types are unchanged.
++func TestClassicalIdentityUnchanged(t *testing.T) {
++	sk, _, err := ic.GenerateSecp256k1Key(rand.Reader)
++	require.NoError(t, err)
++	ident, err := NewIdentity(sk)
++	require.NoError(t, err)
++	require.Nil(t, ident.config.CurvePreferences)
++	require.IsType(t, &ecdsa.PrivateKey{}, ident.config.Certificates[0].PrivateKey)
++}

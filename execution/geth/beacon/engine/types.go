@@ -30,6 +30,9 @@ import (
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/core/types/bal"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/crypto/kzg4844"
+	"github.com/ethereum/go-ethereum/crypto/pqblob"
+	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/params"
 	"github.com/ethereum/go-ethereum/rlp"
 	"github.com/ethereum/go-ethereum/trie"
@@ -525,6 +528,15 @@ func BlockToExecutableData(block *types.Block, fees *big.Int, sidecars []*types.
 			bundle.Blobs = append(bundle.Blobs, sidecar.Blobs[j][:])
 			bundle.Commitments = append(bundle.Commitments, sidecar.Commitments[j][:])
 		}
+		// Ksarovar Phase 4a: post-quantum sidecars carry no proofs. The cell
+		// proofs (224-byte Merkle paths, pqblob.ProofSize) are derived from the
+		// blob here; the pool checked every commitment on admission.
+		if sidecar.Version == types.BlobSidecarVersionPQ {
+			for j := range sidecar.Blobs {
+				bundle.Proofs = append(bundle.Proofs, PQCellProofs(&sidecar.Blobs[j], sidecar.Commitments[j])...)
+			}
+			continue
+		}
 		// - Before the Osaka fork, only version-0 blob transactions should be packed,
 		//   with the proof length equal to len(blobs).
 		//
@@ -576,4 +588,35 @@ type ClientVersionV1 struct {
 
 func (v *ClientVersionV1) String() string {
 	return fmt.Sprintf("%s-%s-%s-%s", v.Code, v.Name, v.Version, v.Commit)
+}
+
+// PQCellProofs returns the CellsPerBlob pqblob cell proofs of a post-quantum
+// blob (Ksarovar Phase 4a) in Engine API form. A blob whose commitment does
+// not match is a bug in the caller (the pool verifies every commitment); it
+// is logged and yields zero proofs, which the consensus layer rejects.
+func PQCellProofs(blob *kzg4844.Blob, commitment kzg4844.Commitment) []hexutil.Bytes {
+	out := make([]hexutil.Bytes, pqblob.CellsPerBlob)
+	c, proofs, err := pqblob.CommitAndProve(blob)
+	if err == nil && c != commitment {
+		err = pqblob.ErrBadCommitment
+		// Devnet test hook (pqblob.DevCorruptEnv): the proofs of the corrupted
+		// extension, which the pool admitted.
+		if cell, ok := pqblob.DevCorruptCell(); ok {
+			if cc, cp, cerr := pqblob.CommitAndProveCorrupt(blob, cell); cerr == nil && cc == commitment {
+				log.Warn("TEST HOOK: handing out proofs of a corrupted post-quantum blob", "cell", cell)
+				proofs, err = cp, nil
+			}
+		}
+	}
+	if err != nil {
+		log.Error("Post-quantum blob cell proofs failed", "err", err)
+		for i := range out {
+			out[i] = make(hexutil.Bytes, pqblob.ProofSize)
+		}
+		return out
+	}
+	for i := range proofs {
+		out[i] = proofs[i][:]
+	}
+	return out
 }

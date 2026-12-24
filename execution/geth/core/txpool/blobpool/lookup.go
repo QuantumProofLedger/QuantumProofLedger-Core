@@ -25,6 +25,7 @@ type txMetadata struct {
 	id              uint64 // the billy id of transaction
 	size            uint64 // the RLP encoded size of transaction (blobs are included)
 	sizeWithoutBlob uint64 // the RLP encoded size without blob data (for ETH/72 announcements)
+	kind            byte   // transaction type (BlobTxType or Ksarovar's PQBlobTxType)
 	custody         types.CustodyBitmap
 	vhashes         []common.Hash // blob versioned hashes for the transaction
 }
@@ -107,6 +108,7 @@ func (l *lookup) track(tx *blobTxMeta) {
 		id:              tx.id,
 		size:            tx.size,
 		sizeWithoutBlob: tx.sizeWithoutBlob,
+		kind:            tx.kind,
 		custody:         *tx.custody,
 		vhashes:         tx.vhashes,
 	}

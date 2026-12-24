@@ -400,7 +400,7 @@ func (miner *Miner) makeEnv(parent *types.Header, header *types.Header, coinbase
 func (miner *Miner) commitTransaction(ctx context.Context, env *environment, tx *types.Transaction) (err error) {
 	ctx, _, spanEnd := telemetry.StartSpan(ctx, "miner.commitTransaction")
 	defer spanEnd(&err)
-	if tx.Type() == types.BlobTxType {
+	if tx.IsBlobTx() {
 		return miner.commitBlobTransaction(ctx, env, tx)
 	}
 	receipt, bal, err := miner.applyTransaction(ctx, env, tx)
@@ -623,7 +623,10 @@ func (miner *Miner) fillTransactions(ctx context.Context, interrupt *atomic.Int3
 	pendingPlainTxs, plainTxCount := miner.txpool.Pending(filter)
 
 	filter.BlobTxs = true
-	if miner.chainConfig.IsOsaka(env.header.Number, env.header.Time) {
+	if miner.chainConfig.IsPQBlob(env.header.Number, env.header.Time) {
+		// Ksarovar Phase 4a: only post-quantum blob transactions.
+		filter.BlobVersion = types.BlobSidecarVersionPQ
+	} else if miner.chainConfig.IsOsaka(env.header.Number, env.header.Time) {
 		filter.BlobVersion = types.BlobSidecarVersion1
 	} else {
 		filter.BlobVersion = types.BlobSidecarVersion0

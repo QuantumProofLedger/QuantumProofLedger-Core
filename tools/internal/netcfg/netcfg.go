@@ -62,6 +62,31 @@ func (e Env) Get(key string) (string, error) {
 	return v, nil
 }
 
+// PQBlobTime reads the optional PQ_BLOB_TIME (Phase 4a): when post-quantum
+// blob transactions (type 0x11, hash-based commitments) start. It is "genesis"
+// or "genesis+<seconds>"; unset or empty leaves pqBlobTime out of the config,
+// and the network then has no blobs at all.
+func (e Env) PQBlobTime(genesis uint64) (*uint64, error) {
+	v := strings.TrimSpace(e["PQ_BLOB_TIME"])
+	if v == "" {
+		return nil, nil
+	}
+	rest, ok := strings.CutPrefix(v, "genesis")
+	if !ok {
+		return nil, fmt.Errorf("values.env PQ_BLOB_TIME=%q: want genesis or genesis+<seconds>", v)
+	}
+	t := genesis
+	if rest != "" {
+		off, ok := strings.CutPrefix(rest, "+")
+		n, err := strconv.ParseUint(off, 10, 32)
+		if !ok || err != nil {
+			return nil, fmt.Errorf("values.env PQ_BLOB_TIME=%q: want genesis or genesis+<seconds>", v)
+		}
+		t += n
+	}
+	return &t, nil
+}
+
 // Uint returns a required unsigned integer value.
 func (e Env) Uint(key string) (uint64, error) {
 	v, err := e.Get(key)
@@ -143,6 +168,29 @@ type Deposit struct {
 	Amount                uint64 `json:"amount"` // gwei
 	Signature             string `json:"signature"`
 	DepositDataRoot       string `json:"deposit_data_root"`
+}
+
+// Validator key types, by public key length.
+const (
+	BLSPubkeyLength   = 48   // BLS12-381 (before post-quantum Phase 3b)
+	MLDSAPubkeyLength = 1312 // ML-DSA-44 (Phase 3b)
+)
+
+// PubkeyLength returns the length in bytes of every deposit's public key, or
+// an error if the deposits mix key types or a key has another length.
+func PubkeyLength(deps []Deposit) (int, error) {
+	n := -1
+	for i, d := range deps {
+		l := len(strings.TrimPrefix(d.Pubkey, "0x")) / 2
+		if l != BLSPubkeyLength && l != MLDSAPubkeyLength {
+			return 0, fmt.Errorf("deposit %d: %d-byte public key is neither BLS (48) nor ML-DSA-44 (1312)", i, l)
+		}
+		if n != -1 && l != n {
+			return 0, fmt.Errorf("deposit %d: %d-byte public key, deposit 0 has %d: BLS and ML-DSA-44 validators cannot share a network", i, l, n)
+		}
+		n = l
+	}
+	return n, nil
 }
 
 // LoadDeposits reads a deposit_data JSON list.

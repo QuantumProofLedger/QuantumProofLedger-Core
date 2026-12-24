@@ -39,9 +39,9 @@ scripts/install-deps.sh
 
 This downloads exactly these versions and checks every file's SHA-256 before using it:
 
-* Go 1.27.4 → `.toolchain/go`
-* Prysm v7.3.2 (`beacon-chain`, `validator`, `prysmctl`) → `bin/`
-* eth2-val-tools v0.2.3 (validator key tool) → `bin/`
+* Go 1.27.5 → `.toolchain/go`
+* Prysm v7.3.2 (`beacon-chain`, `validator`, `prysmctl`) → `bin/` (stock BLS binaries, for networks created before Phase 3b)
+* eth2-val-tools v0.2.3 (BLS validator key tool, not used since Phase 3b) → `bin/`
 * Foundry v1.10.1 (`forge`, `cast`) → `bin/`
 
 If a checksum does not match, the script deletes the file and stops.
@@ -53,11 +53,15 @@ scripts/build.sh
 ```
 
 This builds `bin/ksarovar` (the execution client) and the helper tools
-`ksr-keygen`, `ksr-genesis`, `ksr-check` and `ksr-p2pkeys`. At the end it prints the version:
+`ksr-keygen`, `ksr-genesis`, `ksr-check` and `ksr-p2pkeys`, then Prysm with the Ksarovar patches: `bin/ksarovar-beacon`
+(post-quantum peer identities and ML-DSA-44 validator signatures),
+`bin/ksarovar-validator`, `bin/ksarovar-prysmctl` and `bin/ksarovar-valkeys` (the
+ML-DSA-44 validator key tool). The first build downloads Prysm's source and takes
+several minutes. It prints the version:
 
 ```
 Ksarovar
-Version: 1.17.11-stable-ksr0.1.0
+Version: 1.17.11-stable-ksr0.2.0
 Upstream go-ethereum: 1.17.11-stable
 Chain ID: 8897
 ```
@@ -98,8 +102,8 @@ scripts/net.sh init
 scripts/net.sh start
 ```
 
-* `gen-genesis.sh` writes the genesis files into `configs/generated/` and runs 23
-  checks. It must end with `23 passed, 0 failed`.
+* `gen-genesis.sh` writes the genesis files into `configs/generated/` and runs 24
+  checks. It must end with `24 passed, 0 failed`.
 * `net.sh init` prepares `network/node1` to `node4` (it **erases** any old chain data there).
 * `net.sh start` starts, per node, the execution client, then the beacon node, then the validator client.
 
@@ -132,10 +136,13 @@ curl -s -H 'content-type: application/json' \
 # {"jsonrpc":"2.0","id":1,"result":"0x22c1"}      (0x22c1 = 8897)
 ```
 
-Run the automatic tests (43 checks: RPC, post-quantum transactions, ECDSA rejection, contracts):
+Run the automatic tests (43 checks: RPC, post-quantum transactions, ECDSA rejection, contracts;
+then 35 checks that every connection between the nodes uses the hybrid post-quantum key exchange
+and that every node proved its ML-DSA-44 identity):
 
 ```bash
 tests/e2e/rpc-contracts.sh
+tests/e2e/pq-p2p.sh
 ```
 
 ## Step 8 – Use it
@@ -184,11 +191,12 @@ scripts/net.sh start           # start again
 scripts/net.sh logs 2 cl       # follow node2's beacon log (el | cl | vc), Ctrl-C to quit
 ```
 
-> **Important:** restart quickly. If **all** nodes are stopped for more than
-> about 5 minutes, the network may be unable to continue when you start it
-> again. Every beacon node restarts from an older checkpoint, and none of them
-> can supply the newer blocks to the others. This happened during testing
-> (TEST-REPORT.md §7). On a devnet the fix is a reset (below). To stop for
+> **Important:** when **all** nodes are stopped, even for a few seconds, the
+> network may be unable to continue when you start it again. Every beacon node
+> restarts from an older checkpoint, and none of them can supply the newer blocks
+> to the others. This happened during testing, once after a long stop
+> (TEST-REPORT.md §7) and once after a 10-second restart (§15). On a devnet the
+> fix is a reset (below). To stop for
 > longer without problems, keep at least one node running (`scripts/net.sh stop 2 3 4`).
 
 **Reset (start a brand-new chain, same keys):**

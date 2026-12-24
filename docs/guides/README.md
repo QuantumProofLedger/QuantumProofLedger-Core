@@ -27,8 +27,8 @@ Do a trial run before relying on it.
 | **Execution client (EL)** | `ksarovar`, our customised Geth. It holds balances and smart contracts, runs transactions and answers wallet/RPC requests. |
 | **Post-quantum account** | A Ksarovar account. Its key is an ML-DSA-44 key, which stays secure against quantum computers. Ethereum keys (MetaMask) do not work. |
 | **Seed** | The 32-byte secret (64 hex characters) from which an account's key is made. Whoever has it controls the account. |
-| **Beacon node (CL)** | `beacon-chain` from Prysm. It runs proof of stake: it decides which block is next and which blocks are final. |
-| **Validator client (VC)** | `validator` from Prysm. It holds validator keys and signs blocks and votes. Only nodes with validators run it. |
+| **Beacon node (CL)** | `ksarovar-beacon`: Prysm with post-quantum node identities. It runs proof of stake: it decides which block is next and which blocks are final. |
+| **Validator client (VC)** | `ksarovar-validator`, Prysm's validator client with the Ksarovar patches. It holds the ML-DSA-44 validator keys and signs blocks and votes. Only nodes with validators run it. |
 | **Validator** | A 32 KSR stake plus a key that votes. More validators online means the network is safer. |
 | **Slot / epoch** | A slot is 12 seconds (one block). An epoch is 32 slots, about 6.4 minutes. |
 | **Finalized** | A block that can no longer be changed. Needs at least 2/3 of all staked KSR online. |

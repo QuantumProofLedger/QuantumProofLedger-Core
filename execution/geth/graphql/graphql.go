@@ -351,7 +351,7 @@ func (t *Transaction) BlobVersionedHashes(ctx context.Context) *[]common.Hash {
 	if tx == nil {
 		return nil
 	}
-	if tx.Type() != types.BlobTxType {
+	if !tx.IsBlobTx() {
 		return nil
 	}
 	blobHashes := tx.BlobHashes()
@@ -495,7 +495,7 @@ func (t *Transaction) BlobGasUsed(ctx context.Context) (*hexutil.Uint64, error) 
 	if tx == nil {
 		return nil, nil
 	}
-	if tx.Type() != types.BlobTxType {
+	if !tx.IsBlobTx() {
 		return nil, nil
 	}
 
@@ -512,7 +512,7 @@ func (t *Transaction) BlobGasPrice(ctx context.Context) (*hexutil.Big, error) {
 	if tx == nil {
 		return nil, nil
 	}
-	if tx.Type() != types.BlobTxType {
+	if !tx.IsBlobTx() {
 		return nil, nil
 	}
 

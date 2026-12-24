@@ -8,6 +8,10 @@ The genesis is **never regenerated** to add a node. A new genesis would be a
 different chain. The new node uses the same files in `configs/generated/` as
 everyone else.
 
+> To run the node in Docker, see `deploy/docker/README.md` (one node per server:
+> `compose.node.yml`). An outside operator joining with their own server uses
+> the separate validator kit (`validator-deployment`).
+
 ## Part A – On the local network (one computer)
 
 Tested on 2026-12-04: node5 was added to the running 4-node network and synced
@@ -67,7 +71,7 @@ scripts/net.sh restart 1      # wait until status shows node1 caught up, then:
 scripts/net.sh restart 2      # and so on
 ```
 
-Never restart all nodes at once (see guide 05).
+Restart one node at a time; that keeps finality going (see guide 05).
 
 ## Part B – On a real network (a new server)
 

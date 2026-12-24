@@ -254,6 +254,23 @@ func (b *BlobBuffer) storeCompleted(hash common.Hash, txe *txEntry, cells *cellE
 		return
 	}
 
+	// Ksarovar Phase 4a: post-quantum cells carry no per-cell proofs; they are
+	// checked here as a whole (recovered codeword + Merkle commitment).
+	if sidecar.Version == types.BlobSidecarVersionPQ {
+		full, err := completeCellsPQ(sidecar, sorted, custody)
+		if err != nil {
+			// Not a peer fault on its own: a delivery without the data cells
+			// cannot be checked, so no peer is dropped (bad deliveries that
+			// hold the data cells were already refused in verifyCells).
+			log.Debug("Dropping post-quantum blob tx whose cells cannot be verified", "hash", hash, "err", err)
+			blobBufferExtendFailCounter.Inc(1)
+			b.removeCells(hash)
+			b.removeTx(hash)
+			return
+		}
+		sorted, custody = full, types.CustodyBitmapAll
+	}
+
 	// If enough cells were collected to reconstruct the blobs, recover the
 	// remaining cells locally so the node can serve all of them.
 
@@ -482,6 +499,12 @@ func (b *BlobBuffer) verifyCells(entry *cellEntry, sidecar *types.BlobTxSidecar)
 			Proofs:      sidecar.Proofs,
 			Custody:     types.NewCustodyBitmap(delivery.Indices),
 		}
+		// Ksarovar: a post-quantum delivery can only be checked on its own
+		// when it holds all data cells; others are checked together in
+		// storeCompleted, and are no reason to drop the peer.
+		if sidecar.Version == types.BlobSidecarVersionPQ && types.CustodyBitmapData.Difference(perPeer.Custody).OneCount() != 0 {
+			continue
+		}
 		if err := txpool.ValidateCells(perPeer); err != nil {
 			log.Debug("Cell verification failed", "peer", peer, "err", err)
 			badPeers = append(badPeers, peer)
@@ -534,6 +557,44 @@ func sortCells(entry *cellEntry, blobCount int) ([]kzg4844.Cell, types.CustodyBi
 		}
 	}
 	return res, custody, nil
+}
+
+// completeCellsPQ (Ksarovar Phase 4a) turns the collected cells of a
+// post-quantum blob transaction into the full verified cell set: at least
+// DataPerBlob cells per blob are needed to recover the codeword, which must
+// contain every held cell and hash to the commitment (txpool.ValidateCells).
+// With fewer cells the transaction cannot be checked without proofs of
+// proximity (Phase 4b), so it is refused.
+func completeCellsPQ(sidecar *types.BlobTxSidecar, cells []kzg4844.Cell, custody types.CustodyBitmap) ([]kzg4844.Cell, error) {
+	indices := custody.Indices()
+	if len(indices) < kzg4844.DataPerBlob {
+		return nil, fmt.Errorf("post-quantum blob cells need at least %d cells per blob to be checked, have %d", kzg4844.DataPerBlob, len(indices))
+	}
+	all := cells
+	if len(indices) < kzg4844.CellsPerBlob {
+		var err error
+		if all, err = kzg4844.RecoverCells(cells, indices); err != nil {
+			return nil, err
+		}
+	}
+	full := &types.BlobTxCellSidecar{
+		Version:     types.BlobSidecarVersionPQ,
+		Cells:       all,
+		Commitments: sidecar.Commitments,
+		Custody:     types.CustodyBitmapAll,
+	}
+	if err := txpool.ValidateCells(full); err != nil {
+		return nil, err
+	}
+	n := len(indices)
+	for b := range sidecar.Commitments {
+		for j, idx := range indices {
+			if all[b*kzg4844.CellsPerBlob+int(idx)] != cells[b*n+j] {
+				return nil, fmt.Errorf("blob %d: delivered cell %d is not part of the committed codeword", b, idx)
+			}
+		}
+	}
+	return all, nil
 }
 
 // extendCells recovers the full cell set from at least DataPerBlob verified cells per

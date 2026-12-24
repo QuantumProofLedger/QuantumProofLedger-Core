@@ -43,7 +43,7 @@ case "${1:-}" in
     (umask 077; tar -czf "$out" --exclude 'mnemonic.txt' "${files[@]}")
     echo "SECRET: contains ${files[*]} (without mnemonic.txt). Transfer with scp, then delete it."
     ;;
-  *) sed -n '2,13p' "$0"; exit 1 ;;
+  *) sed -n '2,12p' "$KSR_ROOT/scripts/package.sh"; exit 1 ;;
 esac
 echo "$out ($(du -h "$out" | cut -f1))"
 # Show the contents so you can check nothing unexpected is inside.

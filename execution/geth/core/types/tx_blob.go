@@ -21,11 +21,13 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"hash"
 	"math/big"
 	"slices"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto/kzg4844"
+	"github.com/ethereum/go-ethereum/crypto/pqblob"
 	"github.com/ethereum/go-ethereum/params"
 	"github.com/ethereum/go-ethereum/rlp"
 	"github.com/holiman/uint256"
@@ -90,9 +92,18 @@ func (sc *BlobTxSidecar) BlobHashes() []common.Hash {
 	hasher := sha256.New()
 	h := make([]common.Hash, len(sc.Commitments))
 	for i := range sc.Commitments {
-		h[i] = kzg4844.CalcBlobHashV1(hasher, &sc.Commitments[i])
+		h[i] = sc.versionedHash(hasher, i)
 	}
 	return h
+}
+
+// versionedHash returns the versioned hash of commitment i: KZG (0x01) for
+// EIP-4844 sidecars, pqblob (0x10) for post-quantum sidecars.
+func (sc *BlobTxSidecar) versionedHash(hasher hash.Hash, i int) common.Hash {
+	if sc.Version == BlobSidecarVersionPQ {
+		return pqblob.VersionedHash(sc.Commitments[i])
+	}
+	return kzg4844.CalcBlobHashV1(hasher, &sc.Commitments[i])
 }
 
 // CellProofsAt returns the cell proofs for blob with index idx.
@@ -159,7 +170,7 @@ func (sc *BlobTxSidecar) ValidateBlobCommitmentHashes(hashes []common.Hash) erro
 	}
 	hasher := sha256.New()
 	for i, vhash := range hashes {
-		computed := kzg4844.CalcBlobHashV1(hasher, &sc.Commitments[i])
+		computed := sc.versionedHash(hasher, i)
 		if vhash != computed {
 			return fmt.Errorf("blob %d: computed hash %#x mismatches transaction one %#x", i, computed, vhash)
 		}

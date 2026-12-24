@@ -5,6 +5,7 @@ package p2p
 import (
 	"crypto/ecdsa"
 
+	"github.com/ethereum/go-ethereum/crypto/pqsig"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/p2p/enode"
 	"github.com/ethereum/go-ethereum/p2p/nat"
@@ -16,38 +17,44 @@ var _ = (*configMarshaling)(nil)
 // MarshalTOML marshals as TOML.
 func (c Config) MarshalTOML() (interface{}, error) {
 	type Config struct {
-		PrivateKey           *ecdsa.PrivateKey `toml:"-"`
-		MaxPeers             int
-		MaxPendingPeers      int `toml:",omitempty"`
-		DialRatio            int `toml:",omitempty"`
-		NoDiscovery          bool
-		DiscoveryV4          bool   `toml:",omitempty"`
-		DiscoveryV5          bool   `toml:",omitempty"`
-		Name                 string `toml:"-"`
-		BootstrapNodes       []*enode.Node
-		BootstrapNodesV5     []*enode.Node `toml:",omitempty"`
-		StaticNodes          []*enode.Node
-		TrustedNodes         []*enode.Node
-		NetRestrict          *netutil.Netlist `toml:",omitempty"`
-		NodeDatabase         string           `toml:",omitempty"`
-		Protocols            []Protocol       `toml:"-" json:"-"`
-		ListenAddr           string
-		ListenQUICAddr       string
-		MaxBrowserPeers      int `toml:",omitempty"`
-		MaxBrowserPeersPerIP int `toml:",omitempty"`
-		DiscAddr             string
-		NAT                  nat.Interface `toml:",omitempty"`
-		Dialer               NodeDialer    `toml:"-"`
-		NoDial               bool          `toml:",omitempty"`
-		EnableMsgEvents      bool
-		Logger               log.Logger `toml:"-"`
+		PrivateKey              *ecdsa.PrivateKey `toml:"-"`
+		PQPrivateKey            *pqsig.PrivateKey `toml:"-"`
+		MaxPeers                int
+		MaxPendingPeers         int `toml:",omitempty"`
+		DialRatio               int `toml:",omitempty"`
+		NoDiscovery             bool
+		AllowClassicalHandshake bool   `toml:",omitempty"`
+		AllowClassicalIdentity  bool   `toml:",omitempty"`
+		DiscoveryV4             bool   `toml:",omitempty"`
+		DiscoveryV5             bool   `toml:",omitempty"`
+		Name                    string `toml:"-"`
+		BootstrapNodes          []*enode.Node
+		BootstrapNodesV5        []*enode.Node `toml:",omitempty"`
+		StaticNodes             []*enode.Node
+		TrustedNodes            []*enode.Node
+		NetRestrict             *netutil.Netlist `toml:",omitempty"`
+		NodeDatabase            string           `toml:",omitempty"`
+		Protocols               []Protocol       `toml:"-" json:"-"`
+		ListenAddr              string
+		ListenQUICAddr          string
+		MaxBrowserPeers         int `toml:",omitempty"`
+		MaxBrowserPeersPerIP    int `toml:",omitempty"`
+		DiscAddr                string
+		NAT                     nat.Interface `toml:",omitempty"`
+		Dialer                  NodeDialer    `toml:"-"`
+		NoDial                  bool          `toml:",omitempty"`
+		EnableMsgEvents         bool
+		Logger                  log.Logger `toml:"-"`
 	}
 	var enc Config
 	enc.PrivateKey = c.PrivateKey
+	enc.PQPrivateKey = c.PQPrivateKey
 	enc.MaxPeers = c.MaxPeers
 	enc.MaxPendingPeers = c.MaxPendingPeers
 	enc.DialRatio = c.DialRatio
 	enc.NoDiscovery = c.NoDiscovery
+	enc.AllowClassicalHandshake = c.AllowClassicalHandshake
+	enc.AllowClassicalIdentity = c.AllowClassicalIdentity
 	enc.DiscoveryV4 = c.DiscoveryV4
 	enc.DiscoveryV5 = c.DiscoveryV5
 	enc.Name = c.Name
@@ -74,31 +81,34 @@ func (c Config) MarshalTOML() (interface{}, error) {
 // UnmarshalTOML unmarshals from TOML.
 func (c *Config) UnmarshalTOML(unmarshal func(interface{}) error) error {
 	type Config struct {
-		PrivateKey           *ecdsa.PrivateKey `toml:"-"`
-		MaxPeers             *int
-		MaxPendingPeers      *int `toml:",omitempty"`
-		DialRatio            *int `toml:",omitempty"`
-		NoDiscovery          *bool
-		DiscoveryV4          *bool   `toml:",omitempty"`
-		DiscoveryV5          *bool   `toml:",omitempty"`
-		Name                 *string `toml:"-"`
-		BootstrapNodes       []*enode.Node
-		BootstrapNodesV5     []*enode.Node `toml:",omitempty"`
-		StaticNodes          []*enode.Node
-		TrustedNodes         []*enode.Node
-		NetRestrict          *netutil.Netlist `toml:",omitempty"`
-		NodeDatabase         *string          `toml:",omitempty"`
-		Protocols            []Protocol       `toml:"-" json:"-"`
-		ListenAddr           *string
-		ListenQUICAddr       *string
-		MaxBrowserPeers      *int `toml:",omitempty"`
-		MaxBrowserPeersPerIP *int `toml:",omitempty"`
-		DiscAddr             *string
-		NAT                  *configNAT `toml:",omitempty"`
-		Dialer               NodeDialer `toml:"-"`
-		NoDial               *bool      `toml:",omitempty"`
-		EnableMsgEvents      *bool
-		Logger               log.Logger `toml:"-"`
+		PrivateKey              *ecdsa.PrivateKey `toml:"-"`
+		PQPrivateKey            *pqsig.PrivateKey `toml:"-"`
+		MaxPeers                *int
+		MaxPendingPeers         *int `toml:",omitempty"`
+		DialRatio               *int `toml:",omitempty"`
+		NoDiscovery             *bool
+		AllowClassicalHandshake *bool   `toml:",omitempty"`
+		AllowClassicalIdentity  *bool   `toml:",omitempty"`
+		DiscoveryV4             *bool   `toml:",omitempty"`
+		DiscoveryV5             *bool   `toml:",omitempty"`
+		Name                    *string `toml:"-"`
+		BootstrapNodes          []*enode.Node
+		BootstrapNodesV5        []*enode.Node `toml:",omitempty"`
+		StaticNodes             []*enode.Node
+		TrustedNodes            []*enode.Node
+		NetRestrict             *netutil.Netlist `toml:",omitempty"`
+		NodeDatabase            *string          `toml:",omitempty"`
+		Protocols               []Protocol       `toml:"-" json:"-"`
+		ListenAddr              *string
+		ListenQUICAddr          *string
+		MaxBrowserPeers         *int `toml:",omitempty"`
+		MaxBrowserPeersPerIP    *int `toml:",omitempty"`
+		DiscAddr                *string
+		NAT                     *configNAT `toml:",omitempty"`
+		Dialer                  NodeDialer `toml:"-"`
+		NoDial                  *bool      `toml:",omitempty"`
+		EnableMsgEvents         *bool
+		Logger                  log.Logger `toml:"-"`
 	}
 	var dec Config
 	if err := unmarshal(&dec); err != nil {
@@ -106,6 +116,9 @@ func (c *Config) UnmarshalTOML(unmarshal func(interface{}) error) error {
 	}
 	if dec.PrivateKey != nil {
 		c.PrivateKey = dec.PrivateKey
+	}
+	if dec.PQPrivateKey != nil {
+		c.PQPrivateKey = dec.PQPrivateKey
 	}
 	if dec.MaxPeers != nil {
 		c.MaxPeers = *dec.MaxPeers
@@ -118,6 +131,12 @@ func (c *Config) UnmarshalTOML(unmarshal func(interface{}) error) error {
 	}
 	if dec.NoDiscovery != nil {
 		c.NoDiscovery = *dec.NoDiscovery
+	}
+	if dec.AllowClassicalHandshake != nil {
+		c.AllowClassicalHandshake = *dec.AllowClassicalHandshake
+	}
+	if dec.AllowClassicalIdentity != nil {
+		c.AllowClassicalIdentity = *dec.AllowClassicalIdentity
 	}
 	if dec.DiscoveryV4 != nil {
 		c.DiscoveryV4 = *dec.DiscoveryV4

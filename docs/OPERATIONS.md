@@ -11,9 +11,10 @@ temp files and the home directory of Go, Prysm and Foundry inside the project.
 
 | Tool | Version | How it was obtained |
 |---|---|---|
-| Go | 1.27.4 (pinned by `execution/geth/build/checksums.txt`) | go.dev tarball, SHA-256 verified, extracted to `.toolchain/go` |
+| Go | 1.27.5 (pinned in `scripts/install-deps.sh`: version and SHA-256 per platform) | go.dev tarball, SHA-256 verified, extracted to `.toolchain/go` |
 | Prysm | v7.3.2 `beacon-chain`, `validator`, `prysmctl` (darwin-amd64) | GitHub release binaries, SHA-256 verified, in `bin/` |
-| eth2-val-tools | v0.2.3 | `go install` into `bin/` |
+| Prysm beacon node | v7.3.2 + `patches/prysm`, `bin/ksarovar-beacon` | built by `scripts/build-prysm.sh`; source tarball and modules verified against pinned hashes |
+| eth2-val-tools | v0.2.3 | `go install` into `bin/` (BLS keys; not used since Phase 3b, which uses `bin/ksarovar-valkeys`) |
 | Foundry | v1.10.1 `forge`, `cast` | GitHub release, SHA-256 verified, in `bin/` |
 | Node.js | ≥ 20 (Hardhat 2 warns that Node 20 is end-of-life; use 22 LTS). Needed for the wallet tests. | system |
 | Google Chrome (or Chromium/Brave/Edge) | 111+ | system; for the browser wallet and its tests (`KSR_CHROME` selects the binary) |
@@ -30,12 +31,15 @@ Temporary files go to `.tmp/` inside the project (override with `KSR_TMPDIR`).
 
 ```bash
 scripts/build.sh
-# bin/ksarovar          customised geth (reports "ksarovar ... 1.17.11-stable-ksr0.1.0", chain ID 8897)
+# bin/ksarovar          customised geth (reports "ksarovar ... 1.17.11-stable-ksr0.2.0", chain ID 8897)
+# bin/ksarovar-beacon   Prysm beacon node (scripts/build-prysm.sh), reports "Prysm/v7.3.2-ksr0.2.0/ksarovar-<patch id>"
+# bin/ksarovar-validator, ksarovar-prysmctl, ksarovar-valkeys   validator client and tools for ML-DSA-44 validators
 # bin/ksr-keygen, ksr-genesis, ksr-check, ksr-p2pkeys, ksr-wallet
 ```
 
 The build uses `-trimpath -buildvcs=false` with the pinned toolchain, so the same
-source produces the same binary. Check `shasum -a 256 bin/ksarovar` across machines.
+source produces the same binary. Check `shasum -a 256 bin/ksarovar bin/ksarovar-beacon`
+across machines of the same platform.
 
 Tests:
 
@@ -47,17 +51,27 @@ source scripts/env.sh
 (cd execution/geth && ksr_go test -run '^$' -bench . ./crypto/pqsig/)                            # ML-DSA-44 sign/verify
 (cd execution/geth && ksr_go test ./cmd/geth/ ./cmd/utils/ ./node/ ./core/... ./eth/... ./miner/... ./p2p/... ./rpc/...)
 (cd tools && ksr_go test ./...)
+scripts/build-prysm.sh test           # consensus client: peer identities, ML-DSA-44 validator signatures, pqblob, fraud proofs, fork choice, sync
 (cd contracts && HOME=$KSR_TOOLCHAIN/home ../bin/forge test)
 # against a running network:
 tests/e2e/rpc-contracts.sh            # RPC, propagation, post-quantum transactions, ECDSA rejection, contracts, precompile (43 checks)
 tests/e2e/pq-verifier.sh              # Ksarovar Wallet message signatures verified on chain (9 checks; KSR_WALLET=wallet repo)
+tests/e2e/pq-p2p.sh                   # every node link post-quantum: hybrid key exchange, ML-DSA-44 identities from p2p.json (35 checks on 4 nodes)
 # browser wallet: npm test in the QuantumProofLedger-Wallet repository (see docs/WALLET.md §6)
 python3 -I tests/e2e/accounting.py    # exact KSR accounting
-tests/e2e/failure-scenarios.sh [1 2 3] # node failure, validator downtime, 50% outage (~1 h for all three)
+tests/e2e/failure-scenarios.sh [1 2 3 4] # node failure, validator downtime, 50% outage, whole network stopped (FULL_RESTART_OUTAGE seconds)
+tests/e2e/pq-blobs.sh                 # on a network with blobs (devnets/phase4b): type 0x11 transactions to finality, every stored cell checked
+tests/e2e/pq-fraud.sh                 # on devnets/phase4b: a dishonest proposer, fraud proofs, the block removed
 tests/e2e/new-validators.sh node5     # post-genesis validators: deposit -> active -> attestation rewards (~1.5 h)
 ```
 
 ## 3. Keys (once per network)
+
+Every script below works on `configs/` and `secrets/`. With
+`KSR_PROFILE=devnets/NAME` it works on that folder instead (its own
+`values.env`, `generated/`, `validators/`, `secrets/` and `network/`); the
+Phase 3b devnet is `devnets/phase3b` ([its README](../devnets/phase3b/README.md)), and
+`devnets/phase4b` is a devnet with post-quantum blobs (POST-QUANTUM.md §15.5).
 
 ```bash
 scripts/gen-keys.sh            # refuses to overwrite; --force destroys and regenerates everything
@@ -66,7 +80,7 @@ scripts/gen-keys.sh            # refuses to overwrite; --force destroys and rege
 The script creates:
 
 * EL accounts `treasury`, `node1..4`, `dev`: ML-DSA-44 keys in encrypted `ksarovar-pq-keystore` files (`secrets/el-keystore/NAME.json`) plus random passwords (`secrets/el-passwords/NAME.txt`). Plaintext 32-byte seeds are written only for node1..4 and dev, as `NAME_ADDRESS` / `NAME_PQ_SEED` lines in `secrets/devnet-private-keys.env` (devnet tooling only). Ethereum secp256k1 keys are not created: they cannot send transactions on Ksarovar.
-* A fresh BIP-39 validator mnemonic (`secrets/validator-mnemonic.txt`). Validators use EIP-2334 paths `m/12381/3600/i/0/0`: node N gets indices `[16(N−1), 16N)`.
+* A fresh BIP-39 validator mnemonic (`secrets/validator-mnemonic.txt`). Since Phase 3b, `bin/ksarovar-valkeys` derives ML-DSA-44 validator keys from it (`HMAC-SHA256(bip39Seed, "ksarovar/ml-dsa-44/validator/" || i)`, [POST-QUANTUM.md](POST-QUANTUM.md) §14.2): node N gets indices `[16(N−1), 16N)`. (Before Phase 3b these were BLS keys on EIP-2334 paths `m/12381/3600/i/0/0`.)
 * One Prysm wallet per node, `secrets/validators/nodeN/assigned/prysm` with `wallet-password.txt`.
 * `configs/validators/deposit_data.json`: 64 genesis deposits of 32 KSR each, with **0x01** withdrawal credentials pointing at each node's operator address (rewards and exits go there).
 
@@ -77,7 +91,7 @@ scripts/gen-genesis.sh          # genesis time = now + GENESIS_DELAY_SECONDS (90
 ```
 
 The script writes `configs/generated/el/genesis.json`, `configs/generated/cl/{config.yaml,genesis.ssz,genesis.json}` and
-`configs/generated/genesis-info.env`, then runs the 23 checks of `ksr-check`.
+`configs/generated/genesis-info.env`, then runs the 24 checks of `ksr-check` (Phase 3b added "deposit contract matches the validators' key type").
 **Regenerating creates a new chain.** Every node must then be re-initialised
 from the same files. To change chain parameters, edit `configs/network/values.env`
 and `allocations.json`. Chain rules (chain ID, forks, blob schedule) live in
@@ -94,7 +108,7 @@ scripts/net.sh start [N...]         # EL first, then beacon, then validator (def
 scripts/net.sh status               # el/cl/vc up, EL peers + block, CL peers + head slot, justified/finalized, wall-clock slot
 scripts/net.sh logs 2 cl            # tail node2 beacon log (el | cl | vc)
 scripts/net.sh stop [N...]          # validator → beacon → EL, graceful (SIGTERM, 30 s)
-scripts/net.sh restart 3            # restart a whole node
+scripts/net.sh restart 3            # restart a whole node (one at a time keeps finality going; a whole-network stop recovers by itself since ksr0.2.0)
 scripts/net.sh stop-vc 3 / start-vc 3   # validator client only (also stop-el/start-el, stop-cl/start-cl)
 scripts/net.sh peers [N...]         # rewrite EL static peers from p2p.json (no data wiped; applies on restart)
 scripts/net.sh show el|cl|vc N      # print the exact command line
@@ -107,7 +121,11 @@ The node list comes from `configs/generated/p2p.json`, so nodes added later
 
 Per-machine overrides go in `configs/network/server.env` (see
 `deploy/server.env.example`): `BIND_ADDRESS`, `P2P_HOST`, `NETRESTRICT`,
-`RPC_ADDRESS`, `DEV_RPC_NODE`, `EXTRA_EL_FLAGS`, `EXTRA_CL_FLAGS`, `EXTRA_VC_FLAGS`.
+`RPC_ADDRESS`, `DEV_RPC_NODE`, `P2P_IDENTITY`, `CL_PEER_TRANSPORT`, `EXTRA_EL_FLAGS`, `EXTRA_CL_FLAGS`, `EXTRA_VC_FLAGS`.
+Every node proves an ML-DSA-44 identity on both layers, and beacon nodes connect
+over QUIC only. `P2P_IDENTITY=prepare` and `transition` are only for upgrading a
+network that runs Phase 2a (POST-QUANTUM.md §13.5); `CL_PEER_TRANSPORT=tcp` works
+only in those two modes.
 
 Ports per node N (`BASE + (N−1)×10`, all on 127.0.0.1):
 
@@ -117,16 +135,25 @@ Ports per node N (`BASE + (N−1)×10`, all on 127.0.0.1):
 | EL HTTP RPC | 8545 | 8555 | 8565 | 8575 |
 | EL WebSocket | 8546 | – | – | – |
 | Engine API (JWT) | 8551 | 8561 | 8571 | 8581 |
-| CL libp2p TCP / UDP / QUIC | 13000 / 12000 / 13100 | +10 | +20 | +30 |
+| CL libp2p QUIC (TCP 13000 and UDP 12000 are not opened) | 13100 | +10 | +20 | +30 |
 | Prysm gRPC (validator) | 4000 | 4010 | 4020 | 4030 |
 | Beacon REST API | 3500 | 3510 | 3520 | 3530 |
 | Metrics beacon / validator | 8080 / 8180 | +10 | +20 | +30 |
 
 Important flags (see `scripts/net.sh`):
 
-* EL: `--nodiscover --netrestrict 127.0.0.1/32`, static/trusted peers and `ListenAddr` in `network/nodeN/el/ksarovar.toml`; `--http.api eth,net,web3,txpool` (no admin/debug over HTTP; admin is IPC-only); `--authrpc.addr 127.0.0.1` with a per-node JWT; `--miner.gasprice 1`; `--engine.maxreorgdepth 0` (ARCHITECTURE.md §7.5).
-* CL: `--no-discovery` plus `--peer` multiaddrs of the other nodes; persistent `--p2p-priv-key`; `--supernode` (custody of all PeerDAS columns, so blob data stays available with only 3 peers); `--subscribe-all-subnets`; `--suggested-fee-recipient` = the node's operator address.
+* EL: `--nodekeypq` (ML-DSA-44 node identity); `--nodiscover --netrestrict 127.0.0.1/32`, static/trusted peers and `ListenAddr` in `network/nodeN/el/ksarovar.toml`; `--http.api eth,net,web3,txpool` (no admin/debug over HTTP; admin is IPC-only); `--authrpc.addr 127.0.0.1` with a per-node JWT; `--miner.gasprice 1`; `--engine.maxreorgdepth 0` (ARCHITECTURE.md §7.5).
+* CL: `--no-discovery` plus `--peer` multiaddrs of the other nodes; persistent `--p2p-pq-priv-key` (ML-DSA-44 peer ID; `--p2p-priv-key` is the older secp256k1 key); `--supernode` (custody of all PeerDAS columns, so blob data stays available with only 3 peers; with `SUPERNODES` in `values.env` only the listed nodes, the others sample their columns, POST-QUANTUM.md §15.3); `--subscribe-all-subnets`; `--min-sync-peers 1` (after a restart, fetch the missing blocks before validating; 0 in a network of one node); `--suggested-fee-recipient` = the node's operator address.
 * VC: Prysm wallet + password file, slashing-protection DB in `network/nodeN/vc`.
+
+### Post-quantum blobs
+
+A network has blob transactions (type `0x11`) only if its `values.env` sets
+`PQ_BLOB_TIME` (`genesis` or `genesis+<seconds>`) before `scripts/gen-genesis.sh`
+runs; the default network does not. `SUPERNODES="1 2"` makes only those nodes
+keep every column. Send a blob with `bin/ksr-wallet send-blob` and read it back
+from a beacon node with `/eth/v1/beacon/blobs/{block_id}`. Details and the
+devnet-only test switch `DEV_PQBLOB_CORRUPT`: POST-QUANTUM.md §15.
 
 ### Minimum priority fee
 
@@ -142,8 +169,8 @@ this was observed on the devnet. All Ksarovar nodes therefore run
 |---|---|
 | Add validators after genesis | `scripts/validator-keys.sh` → `scripts/deposit.sh` → run on one node (`nodeN` set or `scripts/import-validators.sh`) → `scripts/validator-status.sh`. Step by step: [guides/03-add-validator.md](guides/03-add-validator.md). Deposit → pending → **active** observed on the post-quantum network (validator 64, TEST-REPORT.md §11.3). The deposit is a post-quantum transaction signed by `ksr-wallet`. |
 | Add a node | `scripts/add-node.sh N [--host IP] [--no-init]`: [guides/04-add-node.md](guides/04-add-node.md) |
-| List keys on a node | `HOME=.toolchain/home bin/validator accounts list --wallet-dir secrets/validators/nodeN/assigned/prysm --wallet-password-file secrets/validators/nodeN/wallet-password.txt --accept-terms-of-use` |
-| Voluntary exit | `HOME=.toolchain/home bin/prysmctl validator exit --wallet-dir … --wallet-password-file … --beacon-rpc-provider 127.0.0.1:40x0 --accept-terms-of-use` (not exercised on the devnet yet), or an EIP-7002 exit request from the withdrawal address |
+| List keys on a node | `HOME=.toolchain/home bin/ksarovar-validator accounts list --wallet-dir secrets/validators/nodeN/assigned/prysm --wallet-password-file secrets/validators/nodeN/wallet-password.txt --accept-terms-of-use` |
+| Voluntary exit | `HOME=.toolchain/home bin/ksarovar-prysmctl validator exit --wallet-dir … --wallet-password-file … --beacon-rpc-provider 127.0.0.1:40x0 --accept-terms-of-use` (not exercised on the devnet yet), or an EIP-7002 exit request from the withdrawal address |
 | Check balances / status | `scripts/validator-status.sh <set or 0xpubkey>`, or `curl 127.0.0.1:3500/eth/v1/beacon/states/head/validators/<index or pubkey>` |
 | Move a validator to another node | [guides/05](guides/05-operations-and-troubleshooting.md) §4: stop, export slashing protection, wait 2 epochs, import, start. **Never run the same key twice.** |
 
@@ -222,12 +249,15 @@ Use `evmVersion: prague` (or older) in solc settings.
 Step by step: [guides/02-production-setup.md](guides/02-production-setup.md)
 (not yet tested on real servers). Building blocks:
 
-* `scripts/install-deps.sh --no-foundry` and `scripts/build.sh` on each server (compare `sha256sum bin/ksarovar`).
+* `scripts/install-deps.sh --no-foundry` and `scripts/build.sh` on each server (compare `sha256sum bin/ksarovar bin/ksarovar-beacon`).
 * `PORT_OFFSET=0` in `values.env`; `ksr-p2pkeys -node nodeN -host <ip>` per node to build `p2p.json` with real IPs.
 * `scripts/package.sh source | network | node N`: code, public network files, and one node's secrets (never a mnemonic).
 * `configs/network/server.env` per server (`deploy/server.env.example`).
 * `deploy/systemd/ksarovar-{el,cl,vc}@.service` (run `net.sh run … N`), `deploy/nginx/ksarovar-rpc.conf` for a public RPC.
-* Open only the P2P ports between servers (30303/tcp, 13000/tcp, 13100/udp). **Never expose 8551 (Engine API), 4000 (gRPC), 3500 (beacon API), 8545 or admin RPC directly to the internet.**
+* Open only the P2P ports between servers (30303/tcp, 13100/udp). **Never expose 8551 (Engine API), 4000 (gRPC), 3500 (beacon API), 8545 or admin RPC directly to the internet.**
 * For a public network later: dedicated bootnodes (`params.KsarovarBootnodes`, CL `--bootstrap-node`) and discovery.
 
-Docker is not used: native binaries keep everything inside the project folder.
+The native scripts above keep everything inside the project folder. The same command lines also run in
+containers: `deploy/docker` (4 nodes on one machine, or one node per server; see its README). Operators who
+join a network they do not run use the separate validator kit (`validator-deployment`), built on the
+official node image.

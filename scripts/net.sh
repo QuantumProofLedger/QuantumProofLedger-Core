@@ -26,8 +26,8 @@ set -euo pipefail
 source "$(dirname "$0")/env.sh"
 source "$KSR_NET_ENV"
 # Optional per-machine overrides (production): BIND_ADDRESS, P2P_HOST,
-# NETRESTRICT, RPC_ADDRESS, PORT_OFFSET, DEV_RPC_NODE, EXTRA_EL_FLAGS, ...
-SERVER_ENV="$KSR_ROOT/configs/network/server.env"
+# NETRESTRICT, RPC_ADDRESS, PORT_OFFSET, DEV_RPC_NODE, P2P_IDENTITY, CL_PEER_TRANSPORT, ...
+SERVER_ENV="$KSR_SERVER_ENV"
 [[ -f "$SERVER_ENV" ]] && source "$SERVER_ENV"
 
 P2P_HOST="${P2P_HOST:-$BIND_ADDRESS}"              # address other nodes use to reach this one
@@ -36,9 +36,16 @@ RPC_ADDRESS="${RPC_ADDRESS:-127.0.0.1}"            # JSON-RPC bind address (keep
 DEV_RPC_NODE="${DEV_RPC_NODE-1}"                   # node with WebSocket + CORS "*" ("" = none)
 EXTRA_EL_FLAGS="${EXTRA_EL_FLAGS:-}"               # appended to the EL command line
 EXTRA_CL_FLAGS="${EXTRA_CL_FLAGS:-}"
+CL_PEER_TRANSPORT="${CL_PEER_TRANSPORT:-quic}"     # quic | tcp (only while P2P_IDENTITY is not strict)
 EXTRA_VC_FLAGS="${EXTRA_VC_FLAGS:-}"
+# Post-quantum (ML-DSA-44) node identities, both layers (docs/POST-QUANTUM.md §13):
+#   strict      every peer must prove the identity that p2p.json lists for it
+#   prepare, transition   the two steps of upgrading a running network to it
+#               (§13.5); classical peers are still accepted
+P2P_IDENTITY="${P2P_IDENTITY:-strict}"
+case "$P2P_IDENTITY" in strict|transition|prepare) ;; *) echo "P2P_IDENTITY must be strict, transition or prepare, not '$P2P_IDENTITY'" >&2; exit 1 ;; esac
 
-GEN="$KSR_GEN"; SECRETS="$KSR_ROOT/secrets"; NET="$KSR_NETDIR"
+GEN="$KSR_GEN"; SECRETS="$KSR_SECRETS"; NET="$KSR_NETDIR"
 P2P_JSON="$GEN/p2p.json"
 export HOME="$KSR_TOOLCHAIN/home"   # Prysm/geth defaults never touch the real home dir
 
@@ -48,10 +55,24 @@ d=json.load(open(sys.argv[1]))
 for k in sys.argv[2:]: d=d[k]
 print(d)' "$@"; }
 peerf() { json "$P2P_JSON" "node$1" "$2"; }
+# The addresses the consensus layer dials node $1 at. strict: its ML-DSA-44 peer
+# ID over QUIC (TLS 1.3, hybrid X25519MLKEM768 key exchange). prepare: its
+# secp256k1 peer ID. transition: both, because the peer may have either. Only a
+# node that is not strict can use TCP (CL_PEER_TRANSPORT=tcp): TCP runs Noise,
+# which has no post-quantum key exchange.
+cl_peers() {
+  [[ "$P2P_IDENTITY" == strict ]] || cl_classical_peer "$1"
+  [[ "$P2P_IDENTITY" == prepare ]] || peerf "$1" cl_multiaddr_pq
+}
+cl_classical_peer() {
+  local a=""
+  [[ "$CL_PEER_TRANSPORT" != tcp ]] && a="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["node"+sys.argv[2]].get("cl_multiaddr_quic",""))' "$P2P_JSON" "$1")"
+  if [[ -n "$a" ]]; then echo "$a"; else peerf "$1" cl_multiaddr; fi
+}
 # All node numbers in the peer table, ascending.
 table_nodes() { python3 -c 'import json,sys; print(" ".join(str(n) for n in sorted(int(k[4:]) for k in json.load(open(sys.argv[1])) if k.startswith("node"))))' "$P2P_JSON"; }
-init_default() { local n; for n in $(table_nodes); do [[ -d "$SECRETS/p2p/node$n" ]] && echo "$n"; done; }
-local_nodes()  { local n; for n in $(table_nodes); do [[ -d "$NET/node$n/el" ]] && echo "$n"; done; }
+init_default() { local n; for n in $(table_nodes); do [[ -d "$SECRETS/p2p/node$n" ]] && echo "$n"; done; return 0; }
+local_nodes()  { local n; for n in $(table_nodes); do [[ -d "$NET/node$n/el" ]] && echo "$n"; done; return 0; }
 nodes() { if [[ $# -gt 0 ]]; then echo "$@"; else local_nodes; fi; }
 others() { local m; for m in $(table_nodes); do [[ "$m" != "$1" ]] && echo "$m"; done; }
 pidfile() { echo "$NET/node$1/$2.pid"; }
@@ -60,17 +81,41 @@ wallet()  { echo "$SECRETS/validators/node$1/assigned/prysm"; }
 has_validators() { [[ -d "$(wallet "$1")" && -f "$SECRETS/validators/node$1/wallet-password.txt" ]]; }
 # Fee recipient: the node's operator address from accounts.json, or FEE_RECIPIENT.
 addr() {
-  json "$KSR_ROOT/configs/validators/accounts.json" "node$1" 2>/dev/null \
+  json "$KSR_VALIDATORS/accounts.json" "node$1" 2>/dev/null \
     || { [[ -n "${FEE_RECIPIENT:-}" ]] && echo "$FEE_RECIPIENT"; } \
     || { echo "no address for node$1 in configs/validators/accounts.json and FEE_RECIPIENT not set" >&2; exit 1; }
+}
+# The node's ML-DSA-44 keys (Phase 2b). Nodes set up before Phase 2b have none yet.
+need_pq_keys() {
+  local k
+  for k in el-nodekey-pq cl-p2p-key-pq; do
+    [[ -f "$SECRETS/p2p/node$1/$k" ]] || { echo "node$1: missing secrets/p2p/node$1/$k (post-quantum node key). Create it with ksr-p2pkeys; see docs/POST-QUANTUM.md §13.5" >&2; exit 1; }
+  done
+}
+# Every peer of node $1 must have its post-quantum identities in the peer table.
+need_pq_peers() {
+  python3 - "$P2P_JSON" "$1" <<'PY' || exit 1
+import json, sys
+bad = [n for n, p in json.load(open(sys.argv[1])).items()
+       if n != "node" + sys.argv[2] and not ("pqid=" in p.get("enode", "") and p.get("cl_multiaddr_pq"))]
+if bad:
+    sys.exit(f"{sys.argv[1]}: no post-quantum identity for {', '.join(bad)}. Update the peer table; see docs/POST-QUANTUM.md §13.5")
+PY
 }
 need_table() { [[ -f "$P2P_JSON" ]] || { echo "Missing $P2P_JSON (run ksr-p2pkeys or scripts/add-node.sh)" >&2; exit 1; }; }
 
 write_el_config() {
-  local n=$1 d="$NET/node$1" statics="" m
-  for m in $(others "$n"); do statics+="\"$(peerf "$m" enode)\", "; done
+  local n=$1 d="$NET/node$1" statics="" m enode
+  [[ "$P2P_IDENTITY" == strict ]] && need_pq_peers "$n"
+  for m in $(others "$n"); do
+    enode="$(peerf "$m" enode)"
+    # A peer that is still to be upgraded cannot prove an identity: do not pin it.
+    [[ "$P2P_IDENTITY" == strict ]] || enode="${enode%%\?*}"
+    statics+="\"$enode\", "
+  done
   cat > "$d/el/ksarovar.toml" <<EOF
 # Generated by scripts/net.sh (init / peers). Static peers = every other node in p2p.json.
+# ?pqid= pins the peer's post-quantum (ML-DSA-44) identity: no other key is accepted for it.
 [Node.P2P]
 # Bind devp2p (TCP+UDP) to BIND_ADDRESS only; --port would bind every interface.
 ListenAddr = "$BIND_ADDRESS:$(port "$EL_P2P_PORT_BASE" "$n")"
@@ -87,6 +132,7 @@ cmd_init() {
   [[ -n "$list" ]] || { echo "No node to initialise: no secrets/p2p/nodeN matches $P2P_JSON" >&2; exit 1; }
   for n in $list; do
     [[ -f "$SECRETS/p2p/node$n/el-nodekey" ]] || { echo "node$n: missing secrets/p2p/node$n (P2P keys)" >&2; exit 1; }
+    need_pq_keys "$n"
     if running "$n" el || running "$n" cl || running "$n" vc; then echo "node$n is running; stop it first" >&2; exit 1; fi
   done
   mkdir -p "$SECRETS/jwt" && chmod 700 "$SECRETS/jwt"
@@ -122,12 +168,17 @@ el_cmd() {
   # 32 blocks back gets "Too deep reorg", its head stays "optimistic" and its
   # validators stop signing (seen on the devnet; docs/TEST-REPORT.md).
   local n=$1 d="$NET/node$1"
+  need_pq_keys "$n"
+  if [[ "$P2P_IDENTITY" == strict ]] && grep -q 'enode://[^"?]*"' "$d/el/ksarovar.toml"; then
+    echo "node$n: el/ksarovar.toml has peers without a pinned identity; run scripts/net.sh peers $n" >&2; exit 1
+  fi
   CMD=(ksarovar
     --datadir "$d/el" --config "$d/el/ksarovar.toml"
     --syncmode full --state.scheme path --cache 128
     --nat "extip:$P2P_HOST"
     --nodiscover --netrestrict "$NETRESTRICT" --maxpeers 25
     --nodekey "$SECRETS/p2p/node$n/el-nodekey"
+    --nodekeypq "$SECRETS/p2p/node$n/el-nodekey-pq"
     --http --http.addr "$RPC_ADDRESS" --http.port "$(port "$EL_HTTP_PORT_BASE" "$n")"
     --http.api eth,net,web3,txpool --http.vhosts localhost,127.0.0.1
     --authrpc.addr 127.0.0.1 --authrpc.port "$(port "$EL_AUTH_PORT_BASE" "$n")"
@@ -139,15 +190,27 @@ el_cmd() {
     CMD+=(--http.corsdomain "*" --ws --ws.addr "$RPC_ADDRESS" --ws.port "$(port "$EL_WS_PORT_BASE" "$n")"
           --ws.api eth,net,web3,txpool --ws.origins "*")
   fi
+  [[ "$P2P_IDENTITY" == strict ]] || CMD+=(--rlpx.allowclassicalid)
+  # A Unix socket path may have at most 103 bytes (macOS). In a deep folder the
+  # IPC socket is opened relative to el/ instead (the EL is started there), at
+  # the same place: el/ksarovar.ipc.
+  local ipc="$d/el/ksarovar.ipc"
+  (( ${#ipc} > 100 )) && CMD+=(--ipcpath ../el/ksarovar.ipc)   # geth would turn "./x" into "x" inside --datadir
   # shellcheck disable=SC2206
   [[ -n "$EXTRA_EL_FLAGS" ]] && CMD+=($EXTRA_EL_FLAGS)
   return 0
 }
 
 cl_cmd() {
-  local n=$1 d="$NET/node$1" m fee
+  local n=$1 d="$NET/node$1" m a fee sync
   fee="$(addr "$n")"
-  CMD=(beacon-chain
+  command -v ksarovar-beacon >/dev/null || { echo "Missing bin/ksarovar-beacon (run scripts/build-prysm.sh)" >&2; exit 1; }
+  need_pq_keys "$n"
+  [[ "$P2P_IDENTITY" == prepare ]] || need_pq_peers "$n"
+  if [[ "$P2P_IDENTITY" == strict && "$CL_PEER_TRANSPORT" == tcp ]]; then
+    echo "CL_PEER_TRANSPORT=tcp is not possible with P2P_IDENTITY=strict: TCP is not post-quantum" >&2; exit 1
+  fi
+  CMD=(ksarovar-beacon
     --accept-terms-of-use
     --datadir "$d/cl"
     --chain-config-file "$GEN/cl/config.yaml" --genesis-state "$GEN/cl/genesis.ssz"
@@ -156,19 +219,38 @@ cl_cmd() {
     --execution-endpoint "http://127.0.0.1:$(port "$EL_AUTH_PORT_BASE" "$n")"
     --jwt-secret "$SECRETS/jwt/node$n.hex"
     --no-discovery)
-  for m in $(others "$n"); do CMD+=(--peer "$(peerf "$m" cl_multiaddr)"); done
+  for m in $(others "$n"); do for a in $(cl_peers "$m"); do CMD+=(--peer "$a"); done; done
+  # By default a restarted beacon node goes back to its last justified checkpoint
+  # and fetches the newer blocks again from its peers. --sync-from=head makes it
+  # start from the head saved in its own database instead: in a small network the
+  # only full copy of the recent chain may be in that database (every node
+  # restarted, or the others are behind), and then no peer could serve it.
+  # --min-sync-peers: with 0 a node would call itself synced at once, and its
+  # validators would build on old blocks until the next periodic resync, which
+  # can split the node off the network. With 1 it first fetches the missing
+  # blocks, or goes on after 30 seconds if no peer has newer ones
+  # (patches/prysm). 0 only for a network of one node.
+  [[ -n "$(others "$n")" ]] && sync=1 || sync=0
+  CMD+=(--sync-from=head)
+  # The secp256k1 key is the identity in "prepare" only.
+  [[ "$P2P_IDENTITY" == prepare ]] || CMD+=(--p2p-pq-priv-key "$SECRETS/p2p/node$n/cl-p2p-key-pq")
+  [[ "$P2P_IDENTITY" == transition ]] && CMD+=(--p2p-pq-allow-classical)
   CMD+=(--p2p-priv-key "$SECRETS/p2p/node$n/cl-p2p-key"
     --p2p-host-ip "$P2P_HOST" --p2p-local-ip "$BIND_ADDRESS"
     --p2p-tcp-port "$(port "$CL_P2P_TCP_PORT_BASE" "$n")"
     --p2p-udp-port "$(port "$CL_P2P_UDP_PORT_BASE" "$n")"
     --p2p-quic-port "$(port "$CL_P2P_QUIC_PORT_BASE" "$n")"
-    --p2p-max-peers 30 --min-sync-peers 0 --minimum-peers-per-subnet 0
-    --subscribe-all-subnets --supernode
+    --p2p-max-peers 30 --min-sync-peers "$sync" --minimum-peers-per-subnet 0
+    --subscribe-all-subnets
     --rpc-host 127.0.0.1 --rpc-port "$(port "$CL_RPC_PORT_BASE" "$n")"
     --http-host 127.0.0.1 --http-port "$(port "$CL_GRPC_GATEWAY_PORT_BASE" "$n")"
     --monitoring-host 127.0.0.1 --monitoring-port "$(port "$CL_MONITORING_PORT_BASE" "$n")"
     --suggested-fee-recipient "$fee"
     --log-file "$d/logs/cl.log")
+  # --supernode: custody of all PeerDAS columns, and the full code word check of
+  # post-quantum blobs. SUPERNODES (values.env) lists the nodes that run so,
+  # default all; the others sample their columns (pqblob v2 checks, Phase 4b).
+  if [[ -z "${SUPERNODES:-}" || " $SUPERNODES " == *" $n "* ]]; then CMD+=(--supernode); fi
   # shellcheck disable=SC2206
   [[ -n "$EXTRA_CL_FLAGS" ]] && CMD+=($EXTRA_CL_FLAGS)
   return 0
@@ -177,7 +259,10 @@ cl_cmd() {
 vc_cmd() {
   local n=$1 d="$NET/node$1" fee
   fee="$(addr "$n")"
-  CMD=(validator
+  # Post-quantum Phase 3b: the validator client signs with ML-DSA-44; the stock
+  # Prysm validator (BLS) cannot take part in a Phase 3b network.
+  command -v ksarovar-validator >/dev/null || { echo "Missing bin/ksarovar-validator (run scripts/build-prysm.sh)" >&2; exit 1; }
+  CMD=(ksarovar-validator
     --accept-terms-of-use
     --datadir "$d/vc"
     --chain-config-file "$GEN/cl/config.yaml"
@@ -193,7 +278,18 @@ vc_cmd() {
   return 0
 }
 
-start_el() { el_cmd "$1"; nohup "${CMD[@]}" >> "$NET/node$1/logs/el.log" 2>&1 & echo $! > "$(pidfile "$1" el)"; }
+# The EL runs in its data dir (see the IPC note in el_cmd).
+# Devnet test hook (Phase 4b fraud proofs, tests/e2e/pq-fraud.sh):
+# DEV_PQBLOB_CORRUPT="N:CELL" makes node N's execution client produce invalid
+# post-quantum blob commitments (KSAROVAR_DEV_CORRUPT_PQBLOB_CELL, see
+# crypto/pqblob/dev.go). Every other execution client runs without it.
+start_el() {
+  el_cmd "$1"
+  local hook=()
+  [[ "${DEV_PQBLOB_CORRUPT:-}" == "$1:"* ]] && hook=("KSAROVAR_DEV_CORRUPT_PQBLOB_CELL=${DEV_PQBLOB_CORRUPT#*:}")
+  (cd "$NET/node$1/el" && exec env -u KSAROVAR_DEV_CORRUPT_PQBLOB_CELL ${hook[@]+"${hook[@]}"} nohup "${CMD[@]}" >> "$NET/node$1/logs/el.log" 2>&1) &
+  echo $! > "$(pidfile "$1" el)"
+}
 start_cl() { cl_cmd "$1"; nohup "${CMD[@]}" > "$NET/node$1/logs/cl.stdout" 2>&1 & echo $! > "$(pidfile "$1" cl)"; }
 start_vc() {
   if ! has_validators "$1"; then echo "node$1: no validator wallet in secrets/validators/node$1, running without a validator client"; return 0; fi
@@ -205,7 +301,7 @@ cmd_run() {
   local what=$1 n=$2
   [[ -d "$NET/node$n/el" ]] || { echo "node$n not initialised (scripts/net.sh init $n)" >&2; exit 1; }
   case "$what" in
-    el) el_cmd "$n" ;;
+    el) el_cmd "$n"; cd "$NET/node$n/el" ;;
     cl) cl_cmd "$n" ;;
     vc) has_validators "$n" || { echo "node$n has no validator wallet" >&2; exit 1; }; vc_cmd "$n" ;;
     *) echo "run el|cl|vc N" >&2; exit 1 ;;
@@ -294,5 +390,5 @@ case "${1:-}" in
   start-cl) one "$@"; running "$2" cl || start_cl "$2"; echo "node$2 cl running (pid $(showpid "$2" cl))" ;;
   start-vc) one "$@"; running "$2" vc || start_vc "$2"; echo "node$2 vc: pid $(showpid "$2" vc)" ;;
   logs)     [[ $# -eq 3 ]] || { echo "usage: net.sh logs N el|cl|vc" >&2; exit 1; }; tail -f "$NET/node$2/logs/$3.log" ;;
-  *) sed -n '2,25p' "$0"; exit 1 ;;
+  *) sed -n '2,24p' "$0"; exit 1 ;;
 esac

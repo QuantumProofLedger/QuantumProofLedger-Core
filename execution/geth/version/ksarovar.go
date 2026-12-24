@@ -10,4 +10,4 @@ package version
 
 // KsarovarVersion is the version of the Ksarovar customisations applied on top
 // of the upstream go-ethereum release identified by Major.Minor.Patch.
-const KsarovarVersion = "0.1.0"
+const KsarovarVersion = "0.2.0"

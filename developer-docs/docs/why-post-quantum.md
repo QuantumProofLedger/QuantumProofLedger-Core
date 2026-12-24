@@ -80,25 +80,26 @@ flowchart TB
         P["On-chain signature<br/>verification (0x12–0x14)"]
         K["Keystores<br/>(AES-256-GCM)"]
         M["Wallet message<br/>signatures"]
-        T ~~~ P ~~~ K ~~~ M
+        L["Links between nodes: key exchange<br/>and identities (phase 2)"]
+        V["Validator signatures<br/>ML-DSA-44 (phase 3b,<br/>new network)"]
+        B["Blob data: hash-based<br/>commitments (phase 4)"]
+        T ~~~ P ~~~ K ~~~ M ~~~ L ~~~ V ~~~ B
     end
     subgraph NEXT["🛠️ Roadmap"]
         direction LR
-        R1b["Phase 1b: audit, hardening,<br/>public testnet"]
-        R2["Phase 2: hybrid post-quantum<br/>P2P handshakes"]
-        R3["Phase 3: post-quantum<br/>validator signatures<br/>(replacing BLS)"]
-        R4["Phase 4: data availability<br/>without KZG, blobs back"]
+        R1b["Phase 1b: audit,<br/>public testnet"]
+        R3["Phase 3c: aggregation for<br/>large validator sets<br/>(prototype)"]
     end
     NOW --> NEXT
-    R1b --> R2 --> R3 --> R4
+    R1b --> R3
     style NOW fill:#dcf5e3,stroke:#1a7f37,color:#000
     style NEXT fill:#fff6e5,stroke:#b7791f,color:#000
 ```
 
 | Still classical | Algorithm | Risk |
 |---|---|---|
-| Validator signatures | BLS12-381 | A quantum attacker could forge validator votes. Needs a consensus-client change. |
-| Peer-to-peer handshakes | secp256k1 / X25519 | Recorded traffic could be decrypted later; node identities could be impersonated. No funds at risk. |
+| Validator signatures (networks created before Phase 3b) | BLS12-381 | A quantum attacker could forge validator votes. Phase 3b replaces BLS with ML-DSA-44 in a new network; ML-DSA does not aggregate, so it is sized for thousands of validators (aggregation: Phase 3c, prototype). |
+| Node discovery (execution layer) | secp256k1 | Switched off on Ksarovar nodes, which use a fixed peer list. With it on, a quantum attacker could forge node addresses, but not impersonate a configured peer. No funds at risk. |
 | Engine API (between the two clients) | HMAC-SHA256 | Symmetric with a 256-bit secret: already quantum-safe. |
 
 Details are on the [Roadmap](roadmap.md).
@@ -113,8 +114,9 @@ Details are on the [Roadmap](roadmap.md).
   `forge create` and Hardhat deployments are replaced by the
   [Ksarovar Wallet](wallet/install-and-use.md) and
   [`ksr-wallet`](reference/ksr-wallet-cli.md). All of them can still read the chain.
-* **No blob (type 3) or EIP-7702 (type 4) transactions**, because both are
-  ECDSA-signed formats.
+* **No Ethereum blob (type 3) or EIP-7702 (type 4) transactions**, because both
+  are ECDSA-signed formats. Blobs come as the post-quantum type `0x11`, on
+  networks that turn them on.
 
 ## Further reading
 

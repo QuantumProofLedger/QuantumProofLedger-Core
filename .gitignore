@@ -10,8 +10,43 @@ bin/
 .tmp/
 
 # Runtime node data and logs (created by scripts/net.sh).
-network/
+/network/
 
 # Secrets (private keys, mnemonics, passwords, JWT) — mode 0700, never share/commit.
 secrets/
 
+# Network profiles (KSR_PROFILE=devnets/NAME): their secrets and node data.
+devnets/*/secrets/
+devnets/*/network/
+
+# Docker deployment (deploy/docker): local settings and the generated peer table.
+deploy/docker/.env
+deploy/docker/generated/
+
+# Tarballs from scripts/package.sh ("node N" ones hold that node's SECRET keys).
+/dist/
+
+# Foundry and Hardhat build output, caches, and local deployment records (contracts/).
+contracts/out/
+contracts/cache/
+contracts/broadcast/
+contracts/artifacts/
+contracts/cache-hardhat/
+contracts/node_modules/
+
+# Any local settings file (deploy/docker/.env.example, deploy/server.env.example,
+# values.env and genesis-info.env stay tracked).
+.env
+.env.*
+!.env.example
+server.env
+
+# Python bytecode (tests/e2e/*.py).
+__pycache__/
+*.py[cod]
+
+# OS and editor files.
+.DS_Store
+._*
+.vscode/
+.idea/

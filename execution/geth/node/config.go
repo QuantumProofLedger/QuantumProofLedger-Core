@@ -18,6 +18,7 @@ package node
 
 import (
 	"crypto/ecdsa"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -27,12 +28,15 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/crypto/pqsig"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/p2p"
+	"github.com/ethereum/go-ethereum/p2p/pqnode"
 	"github.com/ethereum/go-ethereum/rpc"
 )
 
 const (
+	datadirPQPrivateKey    = "nodekey-mldsa44"    // Path within the datadir to the node's ML-DSA-44 key (Ksarovar)
 	datadirPrivateKey      = "nodekey"            // Path within the datadir to the node's private key
 	datadirJWTKey          = "jwtsecret"          // Path within the datadir to the node's jwt secret
 	datadirDefaultKeyStore = "keystore"           // Path within the datadir to the keystore
@@ -418,6 +422,45 @@ func (c *Config) NodeKey() *ecdsa.PrivateKey {
 	keyfile = filepath.Join(instanceDir, datadirPrivateKey)
 	if err := crypto.SaveECDSA(keyfile, key); err != nil {
 		log.Error(fmt.Sprintf("Failed to persist node key: %v", err))
+	}
+	return key
+}
+
+// PQNodeKey retrieves the node's ML-DSA-44 key, its post-quantum identity
+// (Ksarovar Phase 2b): first any manually set key, then the one in the data
+// folder. If there is none, a new one is generated and stored.
+func (c *Config) PQNodeKey() *pqsig.PrivateKey {
+	if c.P2P.PQPrivateKey != nil {
+		return c.P2P.PQPrivateKey
+	}
+	generate := func() *pqsig.PrivateKey {
+		key, err := pqsig.GenerateKey()
+		if err != nil {
+			log.Crit(fmt.Sprintf("Failed to generate post-quantum node key: %v", err))
+		}
+		return key
+	}
+	// Generate ephemeral key if no datadir is being used.
+	if c.DataDir == "" {
+		return generate()
+	}
+	keyfile := filepath.Join(c.DataDir, c.name(), datadirPQPrivateKey)
+	key, err := pqnode.LoadKey(keyfile)
+	if err == nil {
+		return key
+	}
+	// Unlike NodeKey, never replace a damaged or unreadable key: other nodes pin
+	// this identity and would refuse a new one.
+	if !errors.Is(err, os.ErrNotExist) {
+		log.Crit("Failed to load the post-quantum node key", "file", keyfile, "err", err)
+	}
+	key = generate()
+	if err := os.MkdirAll(filepath.Dir(keyfile), 0700); err != nil {
+		log.Error(fmt.Sprintf("Failed to persist post-quantum node key: %v", err))
+		return key
+	}
+	if err := pqnode.SaveKey(keyfile, key); err != nil {
+		log.Error(fmt.Sprintf("Failed to persist post-quantum node key: %v", err))
 	}
 	return key
 }

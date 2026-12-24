@@ -27,6 +27,7 @@ import (
 	"github.com/davecgh/go-spew/spew"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/crypto/pqsig"
 	"github.com/ethereum/go-ethereum/eth/protocols/eth"
 	"github.com/ethereum/go-ethereum/eth/protocols/snap"
 	"github.com/ethereum/go-ethereum/p2p"
@@ -61,6 +62,11 @@ func (s *Suite) dialAs(key *ecdsa.PrivateKey) (*Conn, error) {
 	}
 	conn := Conn{Conn: rlpx.NewConn(fd, s.Dest.Pubkey())}
 	conn.ourKey = key
+	pqKey, err := pqsig.GenerateKey() // Ksarovar: nodes refuse a peer without one
+	if err != nil {
+		return nil, err
+	}
+	conn.SetIdentity(pqKey, true)
 	_, err = conn.Handshake(conn.ourKey)
 	if err != nil {
 		conn.Close()

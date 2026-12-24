@@ -21,7 +21,8 @@ Ethereum's proof-of-stake consensus with finality.
 :::caution Development status
 Ksarovar runs today as a **development network**. The node changes and the
 wallet have been tested end to end, but they have **not been externally
-audited**, and validator and peer-to-peer cryptography is still classical. Do
+audited**, and validator signatures are post-quantum only on networks created
+with Phase 3b (older networks still use BLS). Do
 not hold significant value on Ksarovar yet. See [Security](security.md) and
 the [Roadmap](roadmap.md).
 :::
@@ -68,7 +69,7 @@ The practical consequence for developers is small:
 | Deploy contracts | [Deploy contracts](contracts/deploy.md) |
 | Port a contract that uses `ecrecover`, `permit` or EIP-712 | [ECDSA patterns and how to replace them](contracts/ecdsa-patterns.md) |
 | Know the exact transaction format | [Transactions](concepts/transactions.md), [JSON-RPC](reference/json-rpc.md) |
-| Run a node or a validator | [Run a node](nodes/run-a-node.md), [Validators](nodes/validators.md) |
+| Run a node or a validator | [Run a node](nodes/run-a-node.md), [Run with Docker](nodes/docker.md), [Validators](nodes/validators.md), [Join as an outside validator](nodes/join-as-validator.md) |
 
 ## Network at a glance
 

@@ -15,7 +15,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 FOUNDRY=1; [[ "${1:-}" == "--no-foundry" ]] && FOUNDRY=0
 
-GO_VERSION=1.27.4
+GO_VERSION=1.27.5
 PRYSM_VERSION=v7.3.2
 FOUNDRY_VERSION=v1.10.1
 ETH2_VAL_TOOLS_VERSION=v0.2.3
@@ -30,10 +30,10 @@ esac
 
 sha() {  # name platform -> pinned sha256
   case "$1:$2" in
-    go:linux-amd64)  echo 7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840 ;;
-    go:linux-arm64)  echo 3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92 ;;
-    go:darwin-amd64) echo 2b799377704ef12db39bd254995d5c348c9cc8d86562ca817724390e56c38f43 ;;
-    go:darwin-arm64) echo 91a44a2b8a716600ad94a4f143e156116620db8828086a6e3602291be9bd0bb4 ;;
+    go:linux-amd64)  echo 174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91 ;;
+    go:linux-arm64)  echo 6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb ;;
+    go:darwin-amd64) echo 830cfc7aa9cac957f03908131bee2a0e0e5d5b22f1596e2b5dcdd8740e1ee597 ;;
+    go:darwin-arm64) echo fc3e42ad253316ca380b8c79650e5949a2070035240bcba14020400eef19d2b0 ;;
     beacon-chain:linux-amd64)  echo 6aa73b8718370c295cb1c30b86bb80f6680e962f89b53dd438cde31a5301f0ab ;;
     beacon-chain:linux-arm64)  echo da9020748fb596d82c6b27d102b3b1386ed99f39fe62a391421a1511c1ca5648 ;;
     beacon-chain:darwin-amd64) echo 8129d475d0b2496b47d942dd5a9aa37ef4c803b350573ebb16d79ab9c400d640 ;;

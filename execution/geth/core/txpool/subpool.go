@@ -82,7 +82,7 @@ type PendingFilter struct {
 	// when false, return only non-blob txs (peer-join announces, block space filling)
 	BlobTxs      bool
 	PartialCells bool
-	BlobVersion  byte // Blob tx version to include. 0 means pre-Osaka, 1 means Osaka and later
+	BlobVersion  byte // Blob tx version to include. 0 means pre-Osaka, 1 means Osaka and later, 0x10 Ksarovar post-quantum blobs
 }
 
 // TxMetadata denotes the metadata of a transaction.

@@ -37,6 +37,8 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/crypto/ecies"
 	"github.com/ethereum/go-ethereum/crypto/keccak"
+	"github.com/ethereum/go-ethereum/crypto/pqsig"
+	"github.com/ethereum/go-ethereum/p2p/pqnode"
 	"github.com/ethereum/go-ethereum/rlp"
 	"github.com/golang/snappy"
 )
@@ -56,6 +58,15 @@ type Conn struct {
 	// Compression is enabled if they are non-nil.
 	snappyReadBuffer  []byte
 	snappyWriteBuffer []byte
+
+	// Ksarovar: hybrid post-quantum handshake policy and result.
+	allowClassical bool
+	postQuantum    bool
+
+	// Ksarovar: post-quantum node identities, see SetIdentity.
+	identity        *pqsig.PrivateKey
+	allowNoIdentity bool
+	peerIdentity    *pqnode.ID
 }
 
 // sessionState contains the session keys.
@@ -303,6 +314,7 @@ func (c *Conn) Handshake(prv *ecdsa.PrivateKey) (*ecdsa.PublicKey, error) {
 		err error
 		h   handshakeState
 	)
+	h.setIdentity(c.identity, &prv.PublicKey)
 	if c.dialDest != nil {
 		sec, err = h.runInitiator(c.conn, prv, c.dialDest)
 	} else {
@@ -311,10 +323,17 @@ func (c *Conn) Handshake(prv *ecdsa.PrivateKey) (*ecdsa.PublicKey, error) {
 	if err != nil {
 		return nil, err
 	}
+	if !h.hybrid() && !c.allowClassical {
+		return nil, errClassicalPeer
+	}
+	c.postQuantum = h.hybrid()
 	c.InitWithSecrets(sec)
 	c.session.rbuf = h.rbuf
 	c.session.wbuf = h.wbuf
-	return sec.remote, err
+	if err := c.proveIdentity(&h); err != nil {
+		return nil, err
+	}
+	return sec.remote, nil
 }
 
 // InitWithSecrets injects connection secrets as if a handshake had
@@ -381,6 +400,8 @@ type handshakeState struct {
 	initNonce, respNonce []byte            // nonce
 	randomPrivKey        *ecies.PrivateKey // ecdhe-random
 	remoteRandomPub      *ecies.PublicKey  // ecdhe-random-pubk
+	hybridState                            // Ksarovar: ML-KEM-768 half
+	identityState                          // Ksarovar: ML-DSA-44 node identities
 
 	rbuf readBuffer
 	wbuf writeBuffer
@@ -465,7 +486,7 @@ func (h *handshakeState) handleAuthMsg(msg *authMsgV4, prv *ecdsa.PrivateKey) er
 		return err
 	}
 	h.remoteRandomPub, _ = importPublicKey(remoteRandomPub)
-	return nil
+	return h.handleHybridAuth(msg)
 }
 
 // secrets is called after the handshake is completed.
@@ -475,6 +496,8 @@ func (h *handshakeState) secrets(auth, authResp []byte) (Secrets, error) {
 	if err != nil {
 		return Secrets{}, err
 	}
+	ecdheSecret = h.hybridSecret(ecdheSecret)
+	h.setTranscript(auth, authResp, ecdheSecret)
 
 	// derive base secrets from ephemeral key agreement
 	sharedSecret := crypto.Keccak256(ecdheSecret, crypto.Keccak256(h.respNonce, h.initNonce))
@@ -570,13 +593,19 @@ func (h *handshakeState) makeAuthMsg(prv *ecdsa.PrivateKey) (*authMsgV4, error) 
 	copy(msg.InitiatorPubkey[:], crypto.FromECDSAPub(&prv.PublicKey)[1:])
 	copy(msg.Nonce[:], h.initNonce)
 	msg.Version = 4
+	if err := h.offerHybrid(msg); err != nil {
+		return nil, err
+	}
 	return msg, nil
 }
 
 func (h *handshakeState) handleAuthResp(msg *authRespV4) (err error) {
 	h.respNonce = msg.Nonce[:]
 	h.remoteRandomPub, err = importPublicKey(msg.RandomPubkey[:])
-	return err
+	if err != nil {
+		return err
+	}
+	return h.handleHybridResp(msg)
 }
 
 func (h *handshakeState) makeAuthResp() (msg *authRespV4, err error) {
@@ -590,6 +619,9 @@ func (h *handshakeState) makeAuthResp() (msg *authRespV4, err error) {
 	copy(msg.Nonce[:], h.respNonce)
 	copy(msg.RandomPubkey[:], exportPubkey(&h.randomPrivKey.PublicKey))
 	msg.Version = 4
+	if err := h.answerHybrid(msg); err != nil {
+		return nil, err
+	}
 	return msg, nil
 }
 

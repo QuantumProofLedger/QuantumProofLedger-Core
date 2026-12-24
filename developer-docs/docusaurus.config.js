@@ -56,8 +56,8 @@ const config = {
   themeConfig:
     /** @type {import('@docusaurus/preset-classic').ThemeConfig} */
     ({
-      // Dark by default, like the Ksarovar wallet, explorer and faucet; the toggle keeps light mode.
-      colorMode: { defaultMode: 'dark', respectPrefersColorScheme: false },
+      // Dark only, like the Ksarovar wallet, explorer, faucet and portfolio (the theme is built for it).
+      colorMode: { defaultMode: 'dark', disableSwitch: true, respectPrefersColorScheme: false },
       image: 'img/ksarovar-logo.jpg',
       navbar: {
         title: 'Ksarovar',

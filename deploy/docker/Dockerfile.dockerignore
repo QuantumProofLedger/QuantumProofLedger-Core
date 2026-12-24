@@ -1,0 +1,22 @@
+# Build context = the repository root. Send only the sources the image needs.
+# Keys, passwords, chain data and genesis files never enter the image.
+**
+
+!scripts/
+!execution/
+!patches/
+!tools/
+!deploy/docker/entrypoint.sh
+!deploy/docker/node.sh
+!deploy/docker/healthcheck.sh
+
+# Never, even if a path above would include them
+**/secrets
+**/network
+**/.toolchain
+**/.tmp
+**/bin
+**/node_modules
+**/*.log
+**/.DS_Store
+**/.env

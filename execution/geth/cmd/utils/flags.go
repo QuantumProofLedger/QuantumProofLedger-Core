@@ -71,6 +71,7 @@ import (
 	"github.com/ethereum/go-ethereum/p2p/enode"
 	"github.com/ethereum/go-ethereum/p2p/nat"
 	"github.com/ethereum/go-ethereum/p2p/netutil"
+	"github.com/ethereum/go-ethereum/p2p/pqnode"
 	"github.com/ethereum/go-ethereum/params"
 	"github.com/ethereum/go-ethereum/rpc"
 	"github.com/ethereum/go-ethereum/triedb"
@@ -919,6 +920,11 @@ var (
 		Usage:    "P2P node key as hex (for testing)",
 		Category: flags.NetworkingCategory,
 	}
+	PQNodeKeyFileFlag = &cli.StringFlag{
+		Name:     "nodekeypq",
+		Usage:    "P2P ML-DSA-44 node key file (32-byte seed as hex): the node's post-quantum identity",
+		Category: flags.NetworkingCategory,
+	}
 	NATFlag = &cli.StringFlag{
 		Name:     "nat",
 		Usage:    "NAT port mapping mechanism (any|none|upnp|pmp|pmp:<IP>|extip:<IP>|stun:<IP:PORT>)",
@@ -928,6 +934,16 @@ var (
 	NoDiscoverFlag = &cli.BoolFlag{
 		Name:     "nodiscover",
 		Usage:    "Disables the peer discovery mechanism (manual peer addition)",
+		Category: flags.NetworkingCategory,
+	}
+	RLPxAllowClassicalFlag = &cli.BoolFlag{
+		Name:     "rlpx.allowclassical",
+		Usage:    "Accept peers that do not complete the hybrid post-quantum (ML-KEM-768) handshake; use only during a rolling upgrade",
+		Category: flags.NetworkingCategory,
+	}
+	RLPxAllowClassicalIDFlag = &cli.BoolFlag{
+		Name:     "rlpx.allowclassicalid",
+		Usage:    "Accept peers that do not prove a post-quantum (ML-DSA-44) node identity; use only during a rolling upgrade",
 		Category: flags.NetworkingCategory,
 	}
 	DiscoveryV4Flag = &cli.BoolFlag{
@@ -1245,6 +1261,12 @@ func setNodeKey(ctx *cli.Context, cfg *p2p.Config) {
 		}
 		cfg.PrivateKey = key
 	}
+	// Ksarovar: post-quantum node identity.
+	if file := ctx.String(PQNodeKeyFileFlag.Name); file != "" {
+		if cfg.PQPrivateKey, err = pqnode.LoadKey(file); err != nil {
+			Fatalf("Option %q: %v", PQNodeKeyFileFlag.Name, err)
+		}
+	}
 }
 
 // setNodeUserIdent creates the user identifier from CLI flags.
@@ -1534,6 +1556,12 @@ func SetP2PConfig(ctx *cli.Context, cfg *p2p.Config) {
 	}
 	if ctx.IsSet(NoDiscoverFlag.Name) {
 		cfg.NoDiscovery = ctx.Bool(NoDiscoverFlag.Name)
+	}
+	if ctx.IsSet(RLPxAllowClassicalFlag.Name) {
+		cfg.AllowClassicalHandshake = ctx.Bool(RLPxAllowClassicalFlag.Name)
+	}
+	if ctx.IsSet(RLPxAllowClassicalIDFlag.Name) {
+		cfg.AllowClassicalIdentity = ctx.Bool(RLPxAllowClassicalIDFlag.Name)
 	}
 
 	flags.CheckExclusive(ctx, DiscoveryV4Flag, NoDiscoverFlag)

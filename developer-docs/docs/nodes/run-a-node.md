@@ -14,19 +14,19 @@ flowchart LR
     subgraph NODE["Ksarovar node"]
         direction TB
         EL["Execution client: ksarovar<br/>(go-ethereum v1.17.11 fork)<br/>type 0x10 transactions · EVM · state"]
-        CL["Consensus client: Prysm v7.3.2<br/>beacon node, proof of stake"]
+        CL["Consensus client: ksarovar-beacon<br/>(Prysm v7.3.2), proof of stake"]
         VC["Validator client (optional)"]
         EL <-->|"Engine API 8551 (JWT)"| CL
         CL --- VC
     end
     EL <-->|"P2P 30303/tcp"| P1["other nodes"]
-    CL <-->|"P2P 13000/tcp, 13100/udp"| P2["other nodes"]
+    CL <-->|"P2P 13100/udp (QUIC)"| P2["other nodes"]
 ```
 
 | Component | Role |
 |---|---|
 | `ksarovar` (execution client) | Verifies ML-DSA-44 transactions, runs the EVM, stores state, serves JSON-RPC. All Ksarovar changes live here. |
-| `beacon-chain` (Prysm) | Proof-of-stake consensus: fork choice, finality. Unchanged Prysm. |
+| `ksarovar-beacon` (Prysm) | Proof-of-stake consensus: fork choice, finality. Prysm with post-quantum node identities; the consensus rules are unchanged. |
 | `validator` (Prysm, optional) | Signs blocks and attestations for staked validators. |
 
 A node without a validator client is a **full node**: it verifies every block
@@ -45,8 +45,8 @@ and serves RPC.
 
 | Port | Service | Expose? |
 |---|---|---|
-| 30303/tcp | execution P2P | to other nodes |
-| 13000/tcp, 13100/udp | consensus P2P | to other nodes |
+| 30303/tcp | execution P2P (post-quantum key exchange and identities) | to other nodes |
+| 13100/udp | consensus P2P over QUIC (post-quantum TLS 1.3) | to other nodes |
 | 8545 / 8546 | JSON-RPC HTTP / WebSocket | localhost only; publish through a reverse proxy (below) |
 | 8551 | Engine API (execution ↔ consensus) | **never** |
 | 4000 | Prysm gRPC (beacon ↔ validator) | **never** |
@@ -69,8 +69,12 @@ scripts/net.sh status          # node 5 catches up, then shows 4 peers on both l
 On a separate server, the same scripts build the node's files on a
 coordinator machine, and `scripts/package.sh node N` bundles exactly what that
 server needs (never a validator mnemonic). The Ksarovar source includes
-systemd units (`deploy/systemd/`) and an nginx configuration for a public RPC
+systemd units (`deploy/systemd/`), Docker Compose files
+([Run with Docker](docker.md)) and an nginx configuration for a public RPC
 (`deploy/nginx/`).
+
+An operator who joins someone else's network from their own server uses the
+validator kit: [Join as an outside validator](join-as-validator.md).
 
 :::caution Multi-server deployments are not yet battle-tested
 All scripts are tested on local networks. A multi-server deployment has not
@@ -99,12 +103,16 @@ indexers and explorers.
 
 ## Operating rules
 
-* **Restart one node at a time.** If all nodes of a small network stop for
-  more than a few minutes, the beacon nodes can restart from an old
-  checkpoint and fail to continue.
+* **Restart one node at a time.** That keeps blocks and finality going. If
+  all nodes stop at once, nodes of version `ksr0.2.0` or later resume by
+  themselves within about a minute of being started again; older versions
+  could stay stuck.
+* **Upgrade all nodes together when a release changes a consensus rule.**
+  `ksr0.2.0` does (it refuses weak validator keys), so nodes before and after
+  it should not be mixed on one network.
 * Keep at least **two thirds of the stake online**. Below that, blocks are
   still produced but nothing is finalized.
 * Back up `secrets/` offline (especially validator mnemonics), never to the
   server itself.
 
-Next: [Validators](validators.md).
+Next: [Run with Docker](docker.md), [Validators](validators.md).

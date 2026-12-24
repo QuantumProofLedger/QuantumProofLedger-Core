@@ -29,7 +29,7 @@ node's word.
 |---|---|
 | Dashboard | Latest and finalized block, block time, base fee, transactions and throughput, gas use, pending pool, chain ID. Latest blocks and transactions update live. A quantum-shield banner shows the share of post-quantum transactions seen and how many signatures your browser verified. |
 | Block | Status (Finalized / Safe / Unfinalized), gas bar, burned fees, fee recipient, withdrawals (validator rewards), transactions, and a **Quantum verification** panel that re-checks every transaction signature in the block. |
-| Transaction | Status, value, fee and burn, gas, method name, logs with known event names, and the **post-quantum signature panel** (below). |
+| Transaction | Status, value, fee and burn, gas, method name, logs with known event names, and the **post-quantum signature panel** (below). Blob transactions (type `0x11`) also show their blob count, versioned hashes and blob fee. |
 | Address | Balance, nonce, contract code, the account's post-quantum public key once it has sent a transaction, and recent activity found by scanning blocks. |
 | Quantum security (`#/quantum`) | How Ksarovar compares with ECDSA chains, what is and is not post-quantum today, and a live check of recent signatures. |
 | Search | Block number, transaction or block hash, address. |
@@ -44,11 +44,15 @@ system's "reduce motion" setting is on.
 
 ## Signature verification in the browser
 
-For each type `0x10` transaction the explorer repeats the node's checks:
+For each post-quantum transaction (type `0x10`, and the blob type `0x11` on
+networks with blobs) the explorer repeats the node's checks:
 
 ```text
-sighash = keccak256(0x10 || rlp([chainId, nonce, maxPriorityFeePerGas, maxFeePerGas,
-                                 gas, to, value, data, accessList, publicKey]))
+0x10:   sighash = keccak256(0x10 || rlp([chainId, nonce, maxPriorityFeePerGas, maxFeePerGas,
+                                         gas, to, value, data, accessList, publicKey]))
+0x11:   sighash = keccak256(0x11 || rlp([chainId, nonce, maxPriorityFeePerGas, maxFeePerGas,
+                                         gas, to, value, data, accessList,
+                                         maxFeePerBlobGas, blobVersionedHashes, publicKey]))
 valid   = ML-DSA-44.Verify(publicKey, sighash, signature, context = "ksarovar/tx/v1")
 sender  = keccak256(publicKey)[12:]   must equal the transaction's "from"
 ```

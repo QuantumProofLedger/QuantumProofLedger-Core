@@ -86,12 +86,31 @@ func Build(env netcfg.Env, allocs []netcfg.Allocation, accounts netcfg.Accounts,
 		return nil, nil, err
 	}
 	alloc := core.SystemContractAllocs()
-	alloc[cfg.DepositContractAddress] = core.KsarovarDepositContractAlloc(stakeWei)
+	// The deposit contract matches the validators' keys: Ethereum's for BLS,
+	// contracts/src/KsarovarDepositContract.sol for ML-DSA-44 (Phase 3b).
+	keyLen, err := netcfg.PubkeyLength(deps)
+	if err != nil {
+		return nil, nil, err
+	}
+	if keyLen == netcfg.MLDSAPubkeyLength {
+		alloc[cfg.DepositContractAddress] = core.KsarovarPQDepositContractAlloc(stakeWei)
+	} else {
+		alloc[cfg.DepositContractAddress] = core.KsarovarDepositContractAlloc(stakeWei)
+	}
 	for _, r := range resolved {
 		if _, clash := alloc[r.Address]; clash {
 			return nil, nil, fmt.Errorf("account %q collides with a system contract", r.Name)
 		}
 		alloc[r.Address] = types.Account{Balance: r.Wei}
+	}
+	pqBlobTime, err := env.PQBlobTime(timestamp)
+	if err != nil {
+		return nil, nil, err
+	}
+	if pqBlobTime != nil {
+		c := *cfg // never modify the binary's own chain config
+		c.PQBlobTime = pqBlobTime
+		cfg = &c
 	}
 	g := &core.Genesis{
 		Config:     cfg,

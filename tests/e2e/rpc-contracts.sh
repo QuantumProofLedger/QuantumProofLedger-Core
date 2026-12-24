@@ -14,13 +14,15 @@
 set -euo pipefail
 source "$(dirname "$0")/../../scripts/env.sh"
 source "$KSR_NET_ENV"
-KEYS="$KSR_ROOT/secrets/devnet-private-keys.env"
+KEYS="$KSR_SECRETS/devnet-private-keys.env"
 source "$KEYS"
 export HOME="$KSR_TOOLCHAIN/home" FOUNDRY_DISABLE_NIGHTLY_WARNING=1
 
 RPC="http://127.0.0.1:${EL_HTTP_PORT_BASE}"
 WS="ws://127.0.0.1:${EL_WS_PORT_BASE}"
-IPC="$KSR_NETDIR/node1/el/ksarovar.ipc"
+# Relative to el/ (the test runs there for the IPC check): in a deep folder the
+# absolute socket path is longer than a Unix socket path may be.
+IPC="../el/ksarovar.ipc"
 NODES=$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))))' "$KSR_GEN/p2p.json" 2>/dev/null || echo 4)
 PASS=0; FAIL=0
 ok()   { PASS=$((PASS+1)); echo "  PASS  $1"; }
@@ -31,6 +33,35 @@ field() { python3 -c 'import json,sys; r=json.load(sys.stdin); print(r.get("resu
 jget() { python3 -c 'import json,sys; v=json.load(sys.stdin)
 for k in sys.argv[1:]: v=v[int(k)] if isinstance(v,list) else v[k]
 print(v)' "$@"; }
+# JSON-RPC over node 1's IPC socket. cast turns the socket into its absolute path,
+# which in a deep folder is longer than a Unix socket path may be (104 bytes on
+# macOS), so the request is sent with Python from el/ through the short relative path.
+ipc() { (cd "$KSR_NETDIR/node1/el" && python3 - "$IPC" "$1" "${2:-[]}" <<'PYIPC'
+import json, socket, sys
+path, method, params = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.settimeout(5)
+s.connect(path)
+s.sendall(json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode())
+buf, r = b"", None
+while r is None:
+    chunk = s.recv(65536)
+    if not chunk:
+        break
+    buf += chunk
+    try:
+        r = json.loads(buf)
+    except ValueError:
+        pass
+if r is None:
+    print("ERROR:no reply")
+elif "result" in r:
+    v = r["result"]
+    print(int(v, 16) if isinstance(v, str) and v.startswith("0x") and len(v) <= 18 else v)
+else:
+    print("ERROR:" + json.dumps(r.get("error")))
+PYIPC
+); }
 nodeport() { echo $(( EL_HTTP_PORT_BASE + ($1 - 1) * PORT_OFFSET )); }
 wallet() { ksr-wallet "$@" --dev dev --keys-file "$KEYS" --rpc "$RPC"; }
 receipt() { # wait for and print a receipt (raw JSON-RPC result)
@@ -42,6 +73,23 @@ receipt() { # wait for and print a receipt (raw JSON-RPC result)
   done
   echo '{}'
 }
+
+# Right after genesis there are no blocks yet, and a node ignores gossiped
+# transactions until it has synced its first blocks. Wait until every node has
+# imported block 2 (at most 3 minutes) so the checks below measure the network,
+# not its start-up.
+for _ in $(seq 1 90); do
+  ready=1
+  for n in $(seq 1 "$NODES"); do
+    bn=$(raw "http://127.0.0.1:$(nodeport "$n")" eth_blockNumber | python3 -c 'import json,sys
+try: print(int(json.load(sys.stdin)["result"], 16))
+except Exception: print(0)')
+    [[ $bn -ge 2 ]] || { ready=0; break; }
+  done
+  [[ $ready -eq 1 ]] && break
+  /bin/sleep 2
+done
+[[ $ready -eq 1 ]] || echo "  (warning: not every node reached block 2 within 3 minutes)"
 
 echo "RPC identity and basics (node1, HTTP)"
 expect "eth_chainId"        "$(raw "$RPC" eth_chainId | field)" "0x22c1"
@@ -58,7 +106,7 @@ dev_bal="$(cast balance "$DEV_ADDRESS" --rpc-url "$RPC" --ether)"
 ok "eth_getBalance dev = $dev_bal KSR"
 expect "dev address is derived from its ML-DSA-44 key" "$(ksr-wallet address --dev dev --keys-file "$KEYS")" "$DEV_ADDRESS"
 expect "WebSocket eth_chainId" "$(cast chain-id --rpc-url "$WS")" "$CHAIN_ID"
-expect "IPC eth_chainId"       "$(cast chain-id --rpc-url "$IPC")" "$CHAIN_ID"
+expect "IPC eth_chainId"       "$(ipc eth_chainId)" "$CHAIN_ID"
 
 echo "Post-quantum KSR transfer + propagation"
 # A fresh address: an operator address would also receive validator withdrawals

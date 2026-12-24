@@ -54,6 +54,9 @@ The build fails on broken links, broken anchors and broken Markdown links
    Replace that with real download or repository links once the apps are
    published (`docs/wallet/install-and-use.md`, `docs/apps/explorer.md`,
    `docs/apps/faucet.md`).
+7. **Validator kit download.** `docs/nodes/join-as-validator.md` names the
+   `validator-deployment` kit and the official node image. Add where operators
+   download them once they are published.
 
 ## Deploy examples
 
@@ -75,7 +78,8 @@ developer-docs/
 ├── sidebars.js            sidebar order
 ├── docs/                  the documentation pages (Markdown)
 ├── src/pages/index.js     the home page
-├── src/css/custom.css     theme (dark default, Ksarovar palette) and home-page styles
+├── src/css/custom.css     theme (dark only, Ksarovar palette, glass panels) and home-page styles
+├── src/theme/Root.js      animated background on every page: node network, logo rings, grid floor
 └── static/img/            logo and favicon
 ```
 
@@ -87,6 +91,7 @@ diagrams). Use `.mdx` only if a page needs React components.
 * The audience is external developers. Do not include local paths, machine
   names, keys, seeds, passwords or internal hostnames.
 * Keep the status honest: Ksarovar is a development network, not audited;
-  validator and P2P cryptography are still classical.
+  validator signatures are post-quantum (ML-DSA-44) only on Phase 3b networks;
+  execution-layer node discovery is still classical (and switched off).
 * Say "quantum-resistant accounts", not "quantum-proof".
 * Check commands and examples against a running network before publishing.

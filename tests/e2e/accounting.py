@@ -30,8 +30,9 @@ def rpc(method, params):
     return r["result"]
 
 
-accounts = json.load(open(os.path.join(ROOT, "configs/validators/accounts.json")))
-genesis = json.load(open(os.path.join(ROOT, "configs/generated/el/genesis.json")))
+# KSR_VALIDATORS / KSR_GEN: set by scripts/env.sh (KSR_PROFILE networks).
+accounts = json.load(open(os.path.join(os.environ.get("KSR_VALIDATORS", os.path.join(ROOT, "configs/validators")), "accounts.json")))
+genesis = json.load(open(os.path.join(os.environ.get("KSR_GEN", os.path.join(ROOT, "configs/generated")), "el/genesis.json")))
 alloc = {k.lower().removeprefix("0x"): int(v["balance"], 16) for k, v in genesis["alloc"].items() if "balance" in v}
 ops = {name: addr.lower() for name, addr in accounts.items() if name.startswith("node")}
 

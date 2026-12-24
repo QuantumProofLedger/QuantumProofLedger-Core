@@ -56,6 +56,10 @@ const (
 	// PQTxType is the Ksarovar post-quantum (ML-DSA-44 signed) transaction,
 	// valid only once ChainConfig.PostQuantumTime is reached. See tx_pq.go.
 	PQTxType = 0x10
+
+	// PQBlobTxType is the Ksarovar post-quantum blob transaction (Phase 4a),
+	// valid only once ChainConfig.PQBlobTime is reached. See tx_pqblob.go.
+	PQBlobTxType = 0x11
 )
 
 // Transaction is an Ethereum transaction.
@@ -225,6 +229,8 @@ func (tx *Transaction) decodeTyped(b []byte) (TxData, error) {
 		inner = new(SetCodeTx)
 	case PQTxType:
 		inner = new(PQTx)
+	case PQBlobTxType:
+		inner = new(PQBlobTx)
 	default:
 		return nil, ErrTxTypeNotSupported
 	}
@@ -349,9 +355,9 @@ func (tx *Transaction) Cost() *big.Int {
 	// Avoid allocating copies via tx.GasPrice()/tx.Value(); use inner values directly.
 	total := new(big.Int).SetUint64(tx.inner.gas())
 	total.Mul(total, tx.inner.gasPrice())
-	if blobtx, ok := tx.inner.(*BlobTx); ok {
+	if blobtx, ok := tx.inner.(blobTxData); ok {
 		tmp := new(big.Int).SetUint64(blobtx.blobGas())
-		tmp.Mul(tmp, blobtx.BlobFeeCap.ToBig())
+		tmp.Mul(tmp, blobtx.blobFeeCapU256().ToBig())
 		total.Add(total, tmp)
 	}
 	total.Add(total, tx.inner.value())
@@ -480,7 +486,7 @@ func (tx *Transaction) EffectiveGasTipIntCmp(other *uint256.Int, baseFee *uint25
 
 // BlobGas returns the blob gas limit of the transaction for blob transactions, 0 otherwise.
 func (tx *Transaction) BlobGas() uint64 {
-	if blobtx, ok := tx.inner.(*BlobTx); ok {
+	if blobtx, ok := tx.inner.(blobTxData); ok {
 		return blobtx.blobGas()
 	}
 	return 0
@@ -488,24 +494,24 @@ func (tx *Transaction) BlobGas() uint64 {
 
 // BlobGasFeeCap returns the blob gas fee cap per blob gas of the transaction for blob transactions, nil otherwise.
 func (tx *Transaction) BlobGasFeeCap() *big.Int {
-	if blobtx, ok := tx.inner.(*BlobTx); ok {
-		return blobtx.BlobFeeCap.ToBig()
+	if blobtx, ok := tx.inner.(blobTxData); ok {
+		return blobtx.blobFeeCapU256().ToBig()
 	}
 	return nil
 }
 
 // BlobHashes returns the hashes of the blob commitments for blob transactions, nil otherwise.
 func (tx *Transaction) BlobHashes() []common.Hash {
-	if blobtx, ok := tx.inner.(*BlobTx); ok {
-		return blobtx.BlobHashes
+	if blobtx, ok := tx.inner.(blobTxData); ok {
+		return blobtx.blobHashList()
 	}
 	return nil
 }
 
 // BlobTxSidecar returns the sidecar of a blob transaction, nil otherwise.
 func (tx *Transaction) BlobTxSidecar() *BlobTxSidecar {
-	if blobtx, ok := tx.inner.(*BlobTx); ok {
-		return blobtx.Sidecar
+	if blobtx, ok := tx.inner.(blobTxData); ok {
+		return blobtx.blobSidecar()
 	}
 	return nil
 }
@@ -522,17 +528,17 @@ func (tx *Transaction) BlobGasFeeCapIntCmp(other *big.Int) int {
 
 // WithoutBlobTxSidecar returns a copy of tx with the blob sidecar removed.
 func (tx *Transaction) WithoutBlobTxSidecar() *Transaction {
-	blobtx, ok := tx.inner.(*BlobTx)
-	if !ok || blobtx.Sidecar == nil {
+	blobtx, ok := tx.inner.(blobTxData)
+	if !ok || blobtx.blobSidecar() == nil {
 		return tx
 	}
 	cpy := &Transaction{
-		inner: blobtx.withoutSidecar(),
+		inner: blobtx.withoutBlobSidecar(),
 		time:  tx.time,
 	}
 	if size := tx.size.Load(); size != 0 {
 		// The tx had a sidecar before, so we need to subtract it from the size.
-		scSize := rlp.ListSize(blobtx.Sidecar.encodedSize())
+		scSize := rlp.ListSize(blobtx.blobSidecar().encodedSize())
 		cpy.size.Store(size - scSize)
 	}
 	if h := tx.hash.Load(); h != nil {
@@ -546,12 +552,12 @@ func (tx *Transaction) WithoutBlobTxSidecar() *Transaction {
 
 // WithBlobTxSidecar returns a copy of tx with the blob sidecar added.
 func (tx *Transaction) WithBlobTxSidecar(sideCar *BlobTxSidecar) *Transaction {
-	blobtx, ok := tx.inner.(*BlobTx)
+	blobtx, ok := tx.inner.(blobTxData)
 	if !ok {
 		return tx
 	}
 	cpy := &Transaction{
-		inner: blobtx.withSidecar(sideCar),
+		inner: blobtx.withBlobSidecar(sideCar),
 		time:  tx.time,
 	}
 	// Note: tx.size cache not carried over because the sidecar is included in size!

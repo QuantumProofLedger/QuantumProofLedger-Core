@@ -43,7 +43,7 @@ unchanged. Anything that signs with an ECDSA key cannot send transactions.**
 | MetaMask, Ledger, Trezor and other ECDSA wallets sending transactions | They can only produce secp256k1 signatures. They can still display balances if you add the network. |
 | `new ethers.Wallet(privateKey)`, viem `privateKeyToAccount`, web3 `accounts.privateKeyToAccount` | Local ECDSA signers. Use the wallet provider or `ksr-wallet` instead. |
 | Importing Ethereum private keys or mnemonics | They are secp256k1 keys. Create a new ML-DSA-44 account. |
-| Blob transactions (EIP-4844, type 3) | ECDSA-signed format; disabled. |
+| Blob transactions (EIP-4844, type 3) | ECDSA-signed format; refused. Networks with blobs use the post-quantum type `0x11` instead ([Transactions](transactions.md#blob-transactions-type-0x11)). |
 | EIP-7702 set-code transactions (type 4) | ECDSA-signed authorisations; disabled. |
 | `personal_sign`, `eth_sign`, `eth_signTypedData*` | The wallet returns error `4200`; ECDSA signatures do not exist for Ksarovar accounts. |
 | ERC-2612 `permit`, EIP-712 signatures, Permit2, Safe owner signatures, ERC-4337 ECDSA validators | They assume `ecrecover` can authenticate an account. See [ECDSA patterns](../contracts/ecdsa-patterns.md). |

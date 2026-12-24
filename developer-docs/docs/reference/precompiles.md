@@ -78,7 +78,8 @@ public launch.
 
 ## Not available
 
-* `0x0a` point evaluation (KZG) exists, as in Osaka, but blob transactions
-  cannot be sent on Ksarovar, so it has no practical use.
+* `0x0a` point evaluation (KZG) exists, as in Osaka, but it has no practical
+  use on Ksarovar: blobs are committed with hash-based commitments, not KZG,
+  and Ethereum's KZG blob transactions cannot be sent.
 * There is no ML-DSA *key recovery*: the scheme does not support it. The
   public key is always an input.

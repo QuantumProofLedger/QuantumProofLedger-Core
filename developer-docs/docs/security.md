@@ -25,11 +25,12 @@ hold significant value on Ksarovar until the audit items below are complete.
 | Wallet recovery phrase | 24 words, 256-bit entropy | ✔ (128-bit margin against Grover's algorithm) |
 | Addresses, state trie, block hashes | Keccak-256 | ✔ (hash-based) |
 | Engine API authentication | HMAC-SHA256 JWT, 256-bit secret | ✔ (symmetric) |
-| Validator signatures | BLS12-381 | ✘ classical; [roadmap](roadmap.md) phase 3 |
-| Peer-to-peer handshakes and node identities | secp256k1 / X25519 | ✘ classical; [roadmap](roadmap.md) phase 2 |
+| Validator signatures | ML-DSA-44 (FIPS 204), context `ksarovar/cl/v1` | ✔ on a Phase 3b network ([roadmap](roadmap.md) phase 3b); networks created before it keep BLS12-381 |
+| Key exchange between nodes | secp256k1 + ML-KEM-768 (execution), X25519 + ML-KEM-768 over QUIC (consensus) | ✔ hybrid ([roadmap](roadmap.md) phase 2a) |
+| Node identities (peer-to-peer) | ML-DSA-44 on both layers; configured peers are pinned | ✔ ([roadmap](roadmap.md) phase 2b) |
+| Node discovery (execution layer, switched off) | secp256k1 | ✘ classical |
 
-**What the classical parts mean.** A future quantum attacker could
-impersonate nodes or decrypt recorded P2P traffic (no funds at risk), or forge
+**What the classical parts mean.** A future quantum attacker could forge
 validator votes. Forged votes threaten consensus, but they cannot move funds
 out of accounts: every transaction still needs a valid ML-DSA-44 signature.
 

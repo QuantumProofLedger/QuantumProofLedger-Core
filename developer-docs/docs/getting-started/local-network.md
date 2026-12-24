@@ -24,7 +24,8 @@ internet except the one-time downloads. Use it to develop and test.
 | Optional | Google Chrome, Brave or Edge for the Ksarovar Wallet; Node.js 20+ for the wallet tests |
 
 No administrator rights are needed. Every tool is installed inside the project
-folder; nothing is installed system-wide. Docker is not used.
+folder; nothing is installed system-wide. This guide runs the native binaries;
+to run the same network in containers instead, see [Run with Docker](../nodes/docker.md).
 
 ## 1. Get the source
 
@@ -46,9 +47,9 @@ This downloads exact versions and checks every file's SHA-256 before using it:
 
 | Tool | Version | Installed to |
 |---|---|---|
-| Go | 1.27.4 | `.toolchain/go` |
+| Go | 1.27.5 | `.toolchain/go` |
 | Prysm (`beacon-chain`, `validator`, `prysmctl`) | v7.3.2 | `bin/` |
-| eth2-val-tools | v0.2.3 | `bin/` |
+| eth2-val-tools | v0.2.3 | `bin/` (BLS keys; not used since Phase 3b) |
 | Foundry (`forge`, `cast`) | v1.10.1 | `bin/` |
 
 If a checksum does not match, the script deletes the file and stops.
@@ -60,11 +61,13 @@ scripts/build.sh
 ```
 
 This builds `bin/ksarovar` (the execution client), the `ksr-wallet` CLI and
-helper tools. It ends by printing the version:
+helper tools, then the patched Prysm: `bin/ksarovar-beacon` (post-quantum node
+identities and ML-DSA-44 validator signatures), `bin/ksarovar-validator`,
+`bin/ksarovar-prysmctl` and `bin/ksarovar-valkeys` (validator keys). It prints the version:
 
 ```text
 Ksarovar
-Version: 1.17.11-stable-ksr0.1.0
+Version: 1.17.11-stable-ksr0.2.0
 Upstream go-ethereum: 1.17.11-stable
 Chain ID: 8897
 ```
@@ -102,8 +105,8 @@ scripts/net.sh init
 scripts/net.sh start
 ```
 
-* `gen-genesis.sh` writes the genesis files and runs 23 consistency checks.
-  It must end with `23 passed, 0 failed`.
+* `gen-genesis.sh` writes the genesis files and runs 24 consistency checks.
+  It must end with `24 passed, 0 failed`.
 * `net.sh init` prepares the data folders `network/node1` to `node4`. It
   **erases** any old chain data there.
 * `net.sh start` starts, per node, the execution client, the beacon node and
@@ -140,10 +143,12 @@ curl -s -H 'content-type: application/json' \
 ```
 
 Run the end-to-end tests (RPC, post-quantum transactions, ECDSA rejection,
-contract deployment and calls):
+contract deployment and calls), then check that every connection between the
+nodes uses the hybrid post-quantum key exchange:
 
 ```bash
 tests/e2e/rpc-contracts.sh
+tests/e2e/pq-p2p.sh
 ```
 
 ## Endpoints
@@ -172,12 +177,12 @@ scripts/net.sh start           # start again
 scripts/net.sh logs 2 cl       # follow node 2's beacon log (el | cl | vc); Ctrl-C to quit
 ```
 
-:::warning Restart quickly
-If **all** nodes are stopped for more than about 5 minutes, the network may
-be unable to continue: every beacon node restarts from an older checkpoint,
-and none of them can supply the newer blocks to the others. To pause for
-longer, keep one node running (`scripts/net.sh stop 2 3 4`). If it happens,
-reset the chain (below).
+:::warning Keep one node running
+If **all** nodes are stopped, even for a few seconds, the network may be
+unable to continue: every beacon node restarts from an older checkpoint, and
+none of them can supply the newer blocks to the others (it happened in testing
+after a 10-second restart). To pause, keep one node running
+(`scripts/net.sh stop 2 3 4`). If it happens, reset the chain (below).
 :::
 
 **Reset** (a brand-new chain with the same keys; erases all blocks, balances

@@ -52,7 +52,7 @@ const sidebars = {
     {
       type: 'category',
       label: 'Run the network',
-      items: ['nodes/run-a-node', 'nodes/validators'],
+      items: ['nodes/run-a-node', 'nodes/docker', 'nodes/validators', 'nodes/join-as-validator'],
     },
     'security',
     'roadmap',

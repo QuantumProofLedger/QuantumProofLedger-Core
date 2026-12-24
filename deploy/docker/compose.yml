@@ -1,0 +1,317 @@
+# Ksarovar validator network in Docker: 4 nodes x (execution client + beacon node +
+# validator client), the same layout as the local devnet (scripts/net.sh) and the
+# systemd units, on a private Docker network. See deploy/docker/README.md.
+#
+#   deploy/docker/ksarovar-docker.sh build | peers | up | status | logs | stop | start | restart | down
+#
+# Per node N:
+#   nodeN-net  holds node N's network namespace and its fixed IP (KSR_SUBNET_PREFIX.1N).
+#              EL, CL and VC join it, so they reach each other on 127.0.0.1 exactly as on a
+#              server: the Engine API (JWT) and the beacon/validator RPC never leave the node,
+#              and a process restart does not take the others' network away.
+#   nodeN-el   ksarovar (execution client). First start: net.sh init N (genesis -> chain data).
+#   nodeN-cl   ksarovar-beacon (consensus, ML-DSA-44 libp2p identity, QUIC peers).
+#   nodeN-vc   ksarovar-validator (ML-DSA-44 validator keys of node N only).
+#
+# Network files come from the repository and are mounted READ-ONLY; nothing in them
+# is changed: values.env, generated/ (genesis), validators/ (public deposit data). The
+# only Docker-specific file is the peer table with the container addresses
+# (deploy/docker/generated/p2p.json, made by "ksarovar-docker.sh peers" from the same
+# node keys: same identities, other IPs).
+
+name: ksarovar
+
+x-paths:
+  # Defaults: the repository's own network (configs/, secrets/). For a profile such as
+  # devnets/phase3b set KSR_NETWORK_DIR etc. in deploy/docker/.env (see .env.example).
+  values: &values ${KSR_VALUES_ENV:-../../configs/network/values.env}
+  generated: &generated ${KSR_GENERATED_DIR:-../../configs/generated}
+  validators: &validators ${KSR_VALIDATORS_DIR:-../../configs/validators}
+
+x-node-common: &node-common
+  image: ${KSR_IMAGE:-ksarovar-node:0.2.0}
+  pull_policy: ${KSR_PULL_POLICY:-never}   # built locally (ksarovar-docker.sh build); "missing" for a registry
+  restart: unless-stopped
+  init: false                  # the image runs tini as PID 1
+  read_only: true
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  # Root-only start-up steps (copy this node's secrets to tmpfs, chown the data volume),
+  # then entrypoint.sh drops to user ksarovar with no capabilities.
+  # KILL: tini (PID 1, root) must forward SIGTERM to the node process (uid 10001) so that
+  # `docker stop` shuts geth/prysm down cleanly; without it they are killed and lose state.
+  cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID, KILL]
+  tmpfs:
+    - /run/ksarovar:mode=0755,size=16m
+    - /tmp:mode=1777,size=256m
+    - /opt/ksarovar/.toolchain/home:mode=0755,uid=10001,gid=10001,size=16m
+  ulimits:
+    nofile: { soft: 65536, hard: 65536 }
+  logging:
+    driver: json-file
+    options: { max-size: "50m", max-file: "5" }
+
+x-env-common: &env-common
+  # Same settings as configs/network/server.env on a server (scripts/net.sh reads them).
+  PORT_OFFSET: "0"                       # one node per network namespace: base ports
+  NETRESTRICT: ${KSR_SUBNET_PREFIX:-172.31.88}.0/24
+  P2P_IDENTITY: ${KSR_P2P_IDENTITY:-strict}
+  DEV_RPC_NODE: "1"                      # node 1: WebSocket + CORS for wallet, explorer, faucet
+  EXTRA_EL_FLAGS: ${KSR_EXTRA_EL_FLAGS:-}
+  EXTRA_CL_FLAGS: ${KSR_EXTRA_CL_FLAGS:-}
+  EXTRA_VC_FLAGS: ${KSR_EXTRA_VC_FLAGS:-}
+
+x-net: &net
+  image: ${KSR_IMAGE:-ksarovar-node:0.2.0}
+  pull_policy: ${KSR_PULL_POLICY:-never}   # built locally (ksarovar-docker.sh build); "missing" for a registry
+  command: ["pause"]
+  restart: unless-stopped
+  read_only: true
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  cap_add: [SETUID, SETGID, KILL]
+  logging:
+    driver: json-file
+    options: { max-size: "1m", max-file: "2" }
+
+x-el: &el
+  <<: *node-common
+  command: ["el"]
+  stop_grace_period: 5m        # geth flushes its state on shutdown (systemd: TimeoutStopSec=300)
+  healthcheck:
+    test: ["CMD", "/opt/ksarovar/deploy/docker/healthcheck.sh", "el"]
+    interval: 15s
+    timeout: 6s
+    retries: 4
+    start_period: 60s
+  deploy:
+    resources:
+      limits: { memory: "${KSR_EL_MEMORY:-1g}" }
+
+x-cl: &cl
+  <<: *node-common
+  command: ["cl"]
+  stop_grace_period: 3m
+  healthcheck:
+    test: ["CMD", "/opt/ksarovar/deploy/docker/healthcheck.sh", "cl"]
+    interval: 15s
+    timeout: 6s
+    retries: 4
+    start_period: 90s
+  deploy:
+    resources:
+      limits: { memory: "${KSR_CL_MEMORY:-1536m}" }
+
+x-vc: &vc
+  <<: *node-common
+  command: ["vc"]
+  stop_grace_period: 1m
+  healthcheck:
+    test: ["CMD", "/opt/ksarovar/deploy/docker/healthcheck.sh", "vc"]
+    interval: 20s
+    timeout: 6s
+    retries: 4
+    start_period: 60s
+  deploy:
+    resources:
+      limits: { memory: "${KSR_VC_MEMORY:-512m}" }
+
+networks:
+  p2p:
+    name: ksarovar-p2p
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${KSR_SUBNET_PREFIX:-172.31.88}.0/24
+
+volumes:
+  node1-data: { name: ksarovar-node1-data }
+  node2-data: { name: ksarovar-node2-data }
+  node3-data: { name: ksarovar-node3-data }
+  node4-data: { name: ksarovar-node4-data }
+
+services:
+  # ------------------------------------------------------------------ node 1
+  node1-net:
+    <<: *net
+    hostname: ksarovar-node1
+    networks:
+      p2p: { ipv4_address: "${KSR_SUBNET_PREFIX:-172.31.88}.11" }
+    ports:
+      # Developer JSON-RPC and WebSocket of node 1 (nodes 2-4: RPC on 8555/8565/8575, as in
+      # the native devnet), on the host's loopback only. Publish them to the world only
+      # through a TLS reverse proxy (deploy/nginx), never these ports directly.
+      - "127.0.0.1:${KSR_RPC_PORT:-8545}:8545"
+      - "127.0.0.1:${KSR_WS_PORT:-8546}:8546"
+  node1-el:
+    <<: *el
+    network_mode: "service:node1-net"
+    depends_on: { node1-net: { condition: service_started } }
+    environment: &env1
+      <<: *env-common
+      KSR_NODE: "1"
+      BIND_ADDRESS: ${KSR_SUBNET_PREFIX:-172.31.88}.11
+      RPC_ADDRESS: 0.0.0.0     # reachable through the published loopback port above
+    volumes: &vol-elcl1
+      - { type: bind, source: *values, target: /config/values.env, read_only: true }
+      - { type: bind, source: *generated, target: /config/generated, read_only: true }
+      - { type: bind, source: ./generated/p2p.json, target: /config/p2p.json, read_only: true }
+      - { type: bind, source: *validators, target: /config/validators, read_only: true }
+      - { type: bind, source: "${KSR_SECRETS_DIR:-../../secrets}/p2p/node1", target: /run/secrets-src/p2p/node1, read_only: true }
+      - { type: bind, source: "${KSR_SECRETS_DIR:-../../secrets}/jwt/node1.hex", target: /run/secrets-src/jwt/node1.hex, read_only: true }
+      - { type: volume, source: node1-data, target: /data }
+  node1-cl:
+    <<: *cl
+    network_mode: "service:node1-net"
+    depends_on: { node1-el: { condition: service_healthy } }
+    environment: *env1
+    volumes: *vol-elcl1
+  node1-vc:
+    <<: *vc
+    network_mode: "service:node1-net"
+    depends_on: { node1-cl: { condition: service_healthy } }
+    environment: *env1
+    volumes:
+      - { type: bind, source: *values, target: /config/values.env, read_only: true }
+      - { type: bind, source: *generated, target: /config/generated, read_only: true }
+      - { type: bind, source: ./generated/p2p.json, target: /config/p2p.json, read_only: true }
+      - { type: bind, source: *validators, target: /config/validators, read_only: true }
+      # Only the wallet and its password: never the mnemonic or deposit files.
+      - { type: bind, source: "${KSR_SECRETS_DIR:-../../secrets}/validators/node1/assigned/prysm", target: /run/secrets-src/validators/node1/assigned/prysm, read_only: true }
+      - { type: bind, source: "${KSR_SECRETS_DIR:-../../secrets}/validators/node1/wallet-password.txt", target: /run/secrets-src/validators/node1/wallet-password.txt, read_only: true }
+      - { type: volume, source: node1-data, target: /data }
+
+  # ------------------------------------------------------------------ node 2
+  node2-net:
+    <<: *net
+    hostname: ksarovar-node2
+    networks:
+      p2p: { ipv4_address: "${KSR_SUBNET_PREFIX:-172.31.88}.12" }
+    ports:
+      - "127.0.0.1:${KSR_RPC_PORT_2:-8555}:8545"   # host loopback only, like the native devnet
+  node2-el:
+    <<: *el
+    network_mode: "service:node2-net"
+    depends_on: { node2-net: { condition: service_started } }
+    environment: &env2
+      <<: *env-common
+      KSR_NODE: "2"
+      BIND_ADDRESS: ${KSR_SUBNET_PREFIX:-172.31.88}.12
+      RPC_ADDRESS: 0.0.0.0     # reachable through the published loopback port
+    volumes: &vol-elcl2
+      - { type: bind, source: *values, target: /config/values.env, read_only: true }
+      - { type: bind, source: *generated, target: /config/generated, read_only: true }
+      - { type: bind, source: ./generated/p2p.json, target: /config/p2p.json, read_only: true }
+      - { type: bind, source: *validators, target: /config/validators, read_only: true }
+      - { type: bind, source: "${KSR_SECRETS_DIR:-../../secrets}/p2p/node2", target: /run/secrets-src/p2p/node2, read_only: true }
+      - { type: bind, source: "${KSR_SECRETS_DIR:-../../secrets}/jwt/node2.hex", target: /run/secrets-src/jwt/node2.hex, read_only: true }
+      - { type: volume, source: node2-data, target: /data }
+  node2-cl:
+    <<: *cl
+    network_mode: "service:node2-net"
+    depends_on: { node2-el: { condition: service_healthy } }
+    environment: *env2
+    volumes: *vol-elcl2
+  node2-vc:
+    <<: *vc
+    network_mode: "service:node2-net"
+    depends_on: { node2-cl: { condition: service_healthy } }
+    environment: *env2
+    volumes:
+      - { type: bind, source: *values, target: /config/values.env, read_only: true }
+      - { type: bind, source: *generated, target: /config/generated, read_only: true }
+      - { type: bind, source: ./generated/p2p.json, target: /config/p2p.json, read_only: true }
+      - { type: bind, source: *validators, target: /config/validators, read_only: true }
+      - { type: bind, source: "${KSR_SECRETS_DIR:-../../secrets}/validators/node2/assigned/prysm", target: /run/secrets-src/validators/node2/assigned/prysm, read_only: true }
+      - { type: bind, source: "${KSR_SECRETS_DIR:-../../secrets}/validators/node2/wallet-password.txt", target: /run/secrets-src/validators/node2/wallet-password.txt, read_only: true }
+      - { type: volume, source: node2-data, target: /data }
+
+  # ------------------------------------------------------------------ node 3
+  node3-net:
+    <<: *net
+    hostname: ksarovar-node3
+    networks:
+      p2p: { ipv4_address: "${KSR_SUBNET_PREFIX:-172.31.88}.13" }
+    ports:
+      - "127.0.0.1:${KSR_RPC_PORT_3:-8565}:8545"   # host loopback only, like the native devnet
+  node3-el:
+    <<: *el
+    network_mode: "service:node3-net"
+    depends_on: { node3-net: { condition: service_started } }
+    environment: &env3
+      <<: *env-common
+      KSR_NODE: "3"
+      BIND_ADDRESS: ${KSR_SUBNET_PREFIX:-172.31.88}.13
+      RPC_ADDRESS: 0.0.0.0     # reachable through the published loopback port
+    volumes: &vol-elcl3
+      - { type: bind, source: *values, target: /config/values.env, read_only: true }
+      - { type: bind, source: *generated, target: /config/generated, read_only: true }
+      - { type: bind, source: ./generated/p2p.json, target: /config/p2p.json, read_only: true }
+      - { type: bind, source: *validators, target: /config/validators, read_only: true }
+      - { type: bind, source: "${KSR_SECRETS_DIR:-../../secrets}/p2p/node3", target: /run/secrets-src/p2p/node3, read_only: true }
+      - { type: bind, source: "${KSR_SECRETS_DIR:-../../secrets}/jwt/node3.hex", target: /run/secrets-src/jwt/node3.hex, read_only: true }
+      - { type: volume, source: node3-data, target: /data }
+  node3-cl:
+    <<: *cl
+    network_mode: "service:node3-net"
+    depends_on: { node3-el: { condition: service_healthy } }
+    environment: *env3
+    volumes: *vol-elcl3
+  node3-vc:
+    <<: *vc
+    network_mode: "service:node3-net"
+    depends_on: { node3-cl: { condition: service_healthy } }
+    environment: *env3
+    volumes:
+      - { type: bind, source: *values, target: /config/values.env, read_only: true }
+      - { type: bind, source: *generated, target: /config/generated, read_only: true }
+      - { type: bind, source: ./generated/p2p.json, target: /config/p2p.json, read_only: true }
+      - { type: bind, source: *validators, target: /config/validators, read_only: true }
+      - { type: bind, source: "${KSR_SECRETS_DIR:-../../secrets}/validators/node3/assigned/prysm", target: /run/secrets-src/validators/node3/assigned/prysm, read_only: true }
+      - { type: bind, source: "${KSR_SECRETS_DIR:-../../secrets}/validators/node3/wallet-password.txt", target: /run/secrets-src/validators/node3/wallet-password.txt, read_only: true }
+      - { type: volume, source: node3-data, target: /data }
+
+  # ------------------------------------------------------------------ node 4
+  node4-net:
+    <<: *net
+    hostname: ksarovar-node4
+    networks:
+      p2p: { ipv4_address: "${KSR_SUBNET_PREFIX:-172.31.88}.14" }
+    ports:
+      - "127.0.0.1:${KSR_RPC_PORT_4:-8575}:8545"   # host loopback only, like the native devnet
+  node4-el:
+    <<: *el
+    network_mode: "service:node4-net"
+    depends_on: { node4-net: { condition: service_started } }
+    environment: &env4
+      <<: *env-common
+      KSR_NODE: "4"
+      BIND_ADDRESS: ${KSR_SUBNET_PREFIX:-172.31.88}.14
+      RPC_ADDRESS: 0.0.0.0     # reachable through the published loopback port
+    volumes: &vol-elcl4
+      - { type: bind, source: *values, target: /config/values.env, read_only: true }
+      - { type: bind, source: *generated, target: /config/generated, read_only: true }
+      - { type: bind, source: ./generated/p2p.json, target: /config/p2p.json, read_only: true }
+      - { type: bind, source: *validators, target: /config/validators, read_only: true }
+      - { type: bind, source: "${KSR_SECRETS_DIR:-../../secrets}/p2p/node4", target: /run/secrets-src/p2p/node4, read_only: true }
+      - { type: bind, source: "${KSR_SECRETS_DIR:-../../secrets}/jwt/node4.hex", target: /run/secrets-src/jwt/node4.hex, read_only: true }
+      - { type: volume, source: node4-data, target: /data }
+  node4-cl:
+    <<: *cl
+    network_mode: "service:node4-net"
+    depends_on: { node4-el: { condition: service_healthy } }
+    environment: *env4
+    volumes: *vol-elcl4
+  node4-vc:
+    <<: *vc
+    network_mode: "service:node4-net"
+    depends_on: { node4-cl: { condition: service_healthy } }
+    environment: *env4
+    volumes:
+      - { type: bind, source: *values, target: /config/values.env, read_only: true }
+      - { type: bind, source: *generated, target: /config/generated, read_only: true }
+      - { type: bind, source: ./generated/p2p.json, target: /config/p2p.json, read_only: true }
+      - { type: bind, source: *validators, target: /config/validators, read_only: true }
+      - { type: bind, source: "${KSR_SECRETS_DIR:-../../secrets}/validators/node4/assigned/prysm", target: /run/secrets-src/validators/node4/assigned/prysm, read_only: true }
+      - { type: bind, source: "${KSR_SECRETS_DIR:-../../secrets}/validators/node4/wallet-password.txt", target: /run/secrets-src/validators/node4/wallet-password.txt, read_only: true }
+      - { type: volume, source: node4-data, target: /data }

@@ -7,8 +7,14 @@
 #                                    scrypt + AES-256-GCM, see tools/internal/pqkeystore)
 #     el-passwords/*.txt             their passwords
 #     devnet-private-keys.env        plaintext ML-DSA-44 seeds of node1..4 + dev (devnet tooling only)
-#     validator-mnemonic.txt         BIP-39 mnemonic of ALL validator keys (EIP-2334 paths)
-#     validators/nodeN/              Prysm wallet for node N's validators + wallet password
+#     validator-mnemonic.txt         BIP-39 mnemonic of ALL validator keys: ML-DSA-44 key i has
+#                                    seed HMAC-SHA256(BIP-39 seed, "ksarovar/ml-dsa-44/validator/"||i)
+#                                    (post-quantum Phase 3b; there are no BLS keys)
+#     validators/nodeN/              Prysm wallet for node N's validators + wallet password,
+#                                    assigned/keys|secrets: EIP-2335 keystores named by validator ID
+#     p2p/nodeN/                     node identities: secp256k1 + ML-DSA-44 keys of both layers
+#     jwt/nodeN.hex                  Engine API secret shared by node N's EL and CL
+#   configs/generated/p2p.json       (public) peer table for those identities (ksr-p2pkeys)
 #   configs/validators/              (public)
 #     deposit_data.json              genesis deposits (pubkeys, withdrawal creds, signatures)
 #     accounts.json                  public addresses
@@ -17,9 +23,10 @@ set -euo pipefail
 source "$(dirname "$0")/env.sh"
 source "$KSR_NET_ENV"
 
-SECRETS="$KSR_ROOT/secrets"
-PUBLIC="$KSR_ROOT/configs/validators"
-VT() { HOME="$KSR_TOOLCHAIN/home" eth2-val-tools "$@"; }
+SECRETS="$KSR_SECRETS"
+PUBLIC="$KSR_VALIDATORS"
+VK() { HOME="$KSR_TOOLCHAIN/home" ksarovar-valkeys "$@"; }
+command -v ksarovar-valkeys >/dev/null || { echo "Missing bin/ksarovar-valkeys (run scripts/build-prysm.sh)" >&2; exit 1; }
 
 if [[ -e "$SECRETS/accounts.json" && "${1:-}" != "--force" ]]; then
   echo "Keys already exist in $SECRETS. Re-run with --force to destroy and regenerate them." >&2
@@ -38,8 +45,7 @@ cp "$SECRETS/accounts.json" "$PUBLIC/accounts.json"
 chmod 644 "$PUBLIC/accounts.json"
 
 echo "==> Validator mnemonic (fresh, never the public default)"
-VT mnemonic > "$SECRETS/validator-mnemonic.txt"
-MNEMONIC="$(cat "$SECRETS/validator-mnemonic.txt")"
+VK mnemonic > "$SECRETS/validator-mnemonic.txt"
 
 addr_of() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$SECRETS/accounts.json" "$1"; }
 
@@ -54,38 +60,35 @@ for ((n = 1; n <= NODE_COUNT; n++)); do
   echo "==> node$n: validators [$MIN, $MAX), withdrawal address $WADDR"
   WALLET_PW="$(openssl rand -hex 32)"
   printf '%s\n' "$WALLET_PW" > "$OUT/wallet-password.txt"
-  VT keystores --source-mnemonic "$MNEMONIC" --source-min "$MIN" --source-max "$MAX" \
-    --prysm-pass "$WALLET_PW" --out-loc "$OUT/assigned" >/dev/null
-  VT deposit-data --validators-mnemonic "$MNEMONIC" --source-min "$MIN" --source-max "$MAX" \
-    --amount "$VALIDATOR_DEPOSIT_GWEI" --fork-version "$GENESIS_FORK_VERSION" \
-    --withdrawal-credentials-type "$WITHDRAWAL_CREDENTIALS_TYPE" --withdrawal-address "$WADDR" \
-    --as-json-list > "$OUT/deposit_data.json"
+  VK generate -mnemonic-file "$SECRETS/validator-mnemonic.txt" -min "$MIN" -max "$MAX" \
+    -wallet-dir "$OUT/assigned/prysm" -wallet-password-file "$OUT/wallet-password.txt" \
+    -keystores-dir "$OUT/assigned" -fork-version "$GENESIS_FORK_VERSION" \
+    -amount "$VALIDATOR_DEPOSIT_GWEI" -withdrawal-type "$WITHDRAWAL_CREDENTIALS_TYPE" \
+    -withdrawal-address "$WADDR" -network-name "$NETWORK_NAME" -deposit-out "$OUT/deposit_data.json" 2>/dev/null
   DEPOSIT_PARTS+=("$OUT/deposit_data.json")
   echo "node$n validators $MIN..$((MAX - 1)) withdrawal=$WADDR" >> "$PUBLIC/assignments.txt"
 done
 
-python3 - "$PUBLIC/deposit_data.json" "$GENESIS_FORK_VERSION" "${DEPOSIT_PARTS[@]}" <<'EOF'
+python3 - "$PUBLIC/deposit_data.json" "${DEPOSIT_PARTS[@]}" <<'EOF'
 import json, sys
-out, fork, parts = sys.argv[1], sys.argv[2], sys.argv[3:]
-allv = []
-for p in parts:
-    for d in json.load(open(p)):
-        # Normalise eth2-val-tools output ("value") to the staking-deposit-cli
-        # schema ("amount", ...) that prysmctl and ksr-check read.
-        allv.append({
-            "pubkey": d["pubkey"],
-            "withdrawal_credentials": d["withdrawal_credentials"],
-            "amount": int(d["value"]),
-            "signature": d["signature"],
-            "deposit_data_root": d["deposit_data_root"],
-            "fork_version": fork.removeprefix("0x"),
-            "network_name": "ksarovar",
-            "derivation_path": d["account"],
-        })
+out, parts = sys.argv[1], sys.argv[2:]
+allv = [d for p in parts for d in json.load(open(p))]
 keys = [d["pubkey"] for d in allv]
 assert len(keys) == len(set(keys)), "duplicate validator pubkeys"
+assert all(len(k) == 2 * 1312 for k in keys), "not ML-DSA-44 public keys"
 json.dump(allv, open(out, "w"), indent=1)
-print(f"==> {len(allv)} genesis deposits written to {out}")
+print(f"==> {len(allv)} genesis deposits (ML-DSA-44) written to {out}")
 EOF
 chmod 644 "$PUBLIC/deposit_data.json" "$PUBLIC/assignments.txt"
+
+# Node identities and the peer table. --force removed the old P2P keys above, so the
+# old table must not survive: it would list identities whose keys no longer exist.
+echo "==> P2P identities (secp256k1 + ML-DSA-44, both layers) and peer table"
+mkdir -p "$KSR_GEN"
+ksr-p2pkeys -env "$KSR_NET_ENV" -secrets "$SECRETS" -out "$KSR_GEN/p2p.json"
+echo "==> Engine API (JWT) secrets"
+mkdir -p "$SECRETS/jwt"; chmod 700 "$SECRETS/jwt"
+for ((n = 1; n <= NODE_COUNT; n++)); do
+  [[ -f "$SECRETS/jwt/node$n.hex" ]] || openssl rand -hex 32 > "$SECRETS/jwt/node$n.hex"
+done
 echo "Done. Secrets are in $SECRETS (mode 0700)."

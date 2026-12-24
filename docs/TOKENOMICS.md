@@ -40,7 +40,7 @@ To change the distribution, edit `allocations.json`; one entry can use
 * **Priority fee (tip):** goes to the block proposer's fee recipient (each node's operator address). Nodes accept tips ≥ 1 wei (`--miner.gasprice 1`).
 * Gas limit: 60M at genesis. Validators can vote it up or down by up to 1/1024 per block.
 * **Post-quantum signatures:** every transaction pays a fixed 71,712 gas on top of its normal cost for its ML-DSA-44 signature and public key, so a plain transfer costs 92,712 gas instead of 21,000 (and at most ~647 transfers fit in a 60M block). This surcharge is ordinary gas: base fee burned, tip to the proposer. See [POST-QUANTUM.md](POST-QUANTUM.md) §5.
-* Blobs: Prague parameters (target 6, max 9), and blob fees would be burned, but no blob transactions can currently be sent: type 3 is an ECDSA-signed format (POST-QUANTUM.md §8).
+* Blobs: Prague parameters (target 6, max 9), and blob fees are burned. Only post-quantum blob transactions (type `0x11`) can carry blobs, and only on networks that turn them on (`PQ_BLOB_TIME`, POST-QUANTUM.md §15); Ethereum's type 3 is an ECDSA-signed format and is refused. The default network has no blobs.
 
 Possible changes, each a protocol modification needing approval, a fork
 change and tests: redirect the burned base fee to a treasury, or set a different

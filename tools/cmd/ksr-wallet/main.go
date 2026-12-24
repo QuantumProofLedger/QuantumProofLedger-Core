@@ -12,6 +12,8 @@
 //	ksr-wallet send         KEY --to ADDR [--value V] [--data HEX] [--gas N] [--json]
 //	ksr-wallet deploy       KEY (--bytecode HEX | --artifact FOUNDRY.json) [--args HEX] [--value V]
 //	ksr-wallet sign-tx      KEY [--to ADDR] ...      print the signed raw transaction, do not send
+//	ksr-wallet send-blob    KEY --to ADDR (--text S | --file F | --random N) [--blob-fee-cap V]
+//	                        post-quantum blob transaction (type 0x11, needs the pqBlobTime fork)
 //	ksr-wallet sign-message KEY --msg HEX [--context S]
 //	ksr-wallet new          --keystore FILE --password-file FILE
 //
@@ -56,6 +58,8 @@ func main() {
 		err = cmdShow(cmd, args)
 	case "send", "deploy", "sign-tx":
 		err = cmdTx(cmd, args)
+	case "send-blob":
+		err = cmdSendBlob(args)
 	case "sign-message":
 		err = cmdSignMessage(args)
 	case "new":
@@ -70,7 +74,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: ksr-wallet address|pubkey|send|deploy|sign-tx|sign-message|new [flags]   (see the source header or -h of each command)")
+	fmt.Fprintln(os.Stderr, "usage: ksr-wallet address|pubkey|send|deploy|sign-tx|send-blob|sign-message|new [flags]   (see the source header or -h of each command)")
 	os.Exit(2)
 }
 

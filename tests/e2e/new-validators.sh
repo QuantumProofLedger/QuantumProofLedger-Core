@@ -28,7 +28,7 @@ bad() { FAIL=$((FAIL+1)); log "FAIL  $*"; }
 KEYS=$(python3 -c '
 import json,sys
 for s in sys.argv[2:]:
-    for d in json.load(open(f"{sys.argv[1]}/configs/validators/deposits/{s}.json")): print(s, "0x"+d["pubkey"].removeprefix("0x"))' "$KSR_ROOT" "${SETS[@]}")
+    for d in json.load(open(f"{sys.argv[1]}/deposits/{s}.json")): print(s, "0x"+d["pubkey"].removeprefix("0x"))' "$KSR_VALIDATORS" "${SETS[@]}")
 log "following $(echo "$KEYS" | wc -l | tr -d ' ') validator(s) from sets: ${SETS[*]}"
 
 vstate() { curl -s -m 5 "$API/eth/v1/beacon/states/head/validators/$1" | python3 -c '

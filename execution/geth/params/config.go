@@ -346,6 +346,13 @@ type ChainConfig struct {
 	// ML-DSA verification precompiles are active. See config_ksarovar.go.
 	PostQuantumTime *uint64 `json:"postQuantumTime,omitempty"`
 
+	// PQBlobTime is the Ksarovar post-quantum blob switch time (Phase 4a; nil =
+	// no fork). From this time on, blob transactions are valid again in their
+	// post-quantum form: type types.PQBlobTxType, signed with ML-DSA-44, whose
+	// blob versioned hashes commit with hash-based (pqblob) commitments instead
+	// of KZG. It requires PostQuantumTime and OsakaTime. See config_ksarovar.go.
+	PQBlobTime *uint64 `json:"pqBlobTime,omitempty"`
+
 	// TerminalTotalDifficulty is the amount of total difficulty reached by
 	// the network that triggers the consensus upgrade.
 	TerminalTotalDifficulty *big.Int `json:"terminalTotalDifficulty,omitempty"`
@@ -483,6 +490,9 @@ func (c *ChainConfig) String() string {
 	if c.PostQuantumTime != nil {
 		result += fmt.Sprintf(", PostQuantumTime: %v", *c.PostQuantumTime)
 	}
+	if c.PQBlobTime != nil {
+		result += fmt.Sprintf(", PQBlobTime: %v", *c.PQBlobTime)
+	}
 	result += "}"
 	return result
 }
@@ -586,6 +596,9 @@ func (c *ChainConfig) Description() string {
 	}
 	if c.PostQuantumTime != nil {
 		banner += fmt.Sprintf(" - Post-quantum (ML-DSA-44):    @%-10v\n", *c.PostQuantumTime)
+	}
+	if c.PQBlobTime != nil {
+		banner += fmt.Sprintf(" - Post-quantum blobs (pqblob): @%-10v\n", *c.PQBlobTime)
 	}
 	banner += fmt.Sprintf("\nAll fork specifications can be found at https://ethereum.github.io/execution-specs/src/ethereum/forks/\n")
 	return banner
@@ -790,6 +803,12 @@ func (c *ChainConfig) IsBogota(num *big.Int, time uint64) bool {
 // post-quantum fork time or greater.
 func (c *ChainConfig) IsPostQuantum(num *big.Int, time uint64) bool {
 	return c.IsLondon(num) && isTimestampForked(c.PostQuantumTime, time)
+}
+
+// IsPQBlob returns whether time is either equal to the Ksarovar post-quantum
+// blob fork time (Phase 4a) or greater. It implies IsPostQuantum and IsOsaka.
+func (c *ChainConfig) IsPQBlob(num *big.Int, time uint64) bool {
+	return c.IsPostQuantum(num, time) && c.IsOsaka(num, time) && isTimestampForked(c.PQBlobTime, time)
 }
 
 // IsPBT returns whether time is either equal to the EIP-8297 partitioned binary
@@ -1048,6 +1067,9 @@ func (c *ChainConfig) checkCompatible(newcfg *ChainConfig, headNumber *big.Int, 
 	}
 	if isForkTimestampIncompatible(c.PostQuantumTime, newcfg.PostQuantumTime, headTimestamp) {
 		return newTimestampCompatError("Post-quantum fork timestamp", c.PostQuantumTime, newcfg.PostQuantumTime)
+	}
+	if isForkTimestampIncompatible(c.PQBlobTime, newcfg.PQBlobTime, headTimestamp) {
+		return newTimestampCompatError("Post-quantum blob fork timestamp", c.PQBlobTime, newcfg.PQBlobTime)
 	}
 	return nil
 }
@@ -1322,6 +1344,7 @@ type Rules struct {
 	IsMerge, IsShanghai, IsCancun, IsPrague, IsOsaka        bool
 	IsAmsterdam, IsBogota                                   bool
 	IsPostQuantum                                           bool // Ksarovar: ML-DSA-44 transactions only
+	IsPQBlob                                                bool // Ksarovar: post-quantum blob transactions (Phase 4a)
 }
 
 // Rules ensures c's ChainID is not nil.
@@ -1349,5 +1372,6 @@ func (c *ChainConfig) Rules(num *big.Int, isMerge bool, timestamp uint64) Rules 
 		IsAmsterdam:      isMerge && c.IsAmsterdam(num, timestamp),
 		IsBogota:         isMerge && c.IsBogota(num, timestamp),
 		IsPostQuantum:    isMerge && c.IsPostQuantum(num, timestamp),
+		IsPQBlob:         isMerge && c.IsPQBlob(num, timestamp),
 	}
 }

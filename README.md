@@ -19,7 +19,10 @@ finality.
 | ⚙️ **Full EVM** | Solidity and existing contracts deploy unchanged; reading tools (`cast call`, explorers) just work |
 | 🔌 **Dapp-ready wallet** | [Ksarovar Wallet](docs/WALLET.md) browser extension (its own `QuantumProofLedger-Wallet` repository) with a standard Ethereum provider (EIP-1193 / EIP-6963) |
 | ✍️ **Post-quantum verification in contracts** | ML-DSA-44/65/87 precompiles plus a ready Solidity library |
-| ✅ **Tested end to end** | 43 node checks, 9 on-chain verifier checks, 43 Ksarovar Wallet checks in real Chrome, finality confirmed |
+| 🔐 **Post-quantum links between nodes** | Hybrid ML-KEM-768 key exchange (Phase 2a) and ML-DSA-44 node identities (Phase 2b) on both P2P layers; peers without them are refused |
+| 🗳️ **Post-quantum validators** | Every validator signature is ML-DSA-44 (Phase 3b) |
+| 📦 **Blobs without KZG** | Type `0x11` blob transactions with hash-based commitments, sampling nodes and fraud proofs (Phase 4), on networks that turn them on |
+| ✅ **Tested end to end** | 43 node checks, 9 on-chain verifier checks, 35 node-link checks, 43 Ksarovar Wallet checks in real Chrome, finality confirmed |
 
 ---
 
@@ -182,19 +185,48 @@ flowchart LR
         P["On-chain signature<br/>verification (0x12–0x14)"]
         K["Keystores<br/>(AES-256-GCM)"]
         M["Wallet message<br/>signatures"]
+        L["Links between nodes: key exchange<br/>and identities (phase 2)"]
+        V["Validator signatures<br/>ML-DSA-44 (phase 3b,<br/>new network)"]
+        B["Blob data: hash-based<br/>commitments, fraud proofs<br/>(phase 4)"]
     end
     subgraph NEXT["🛠️ Roadmap"]
-        R1b["Phase 1b: audit, hardening,<br/>public testnet"]
-        R2["Phase 2: hybrid post-quantum<br/>P2P handshakes"]
-        R3["Phase 3: post-quantum<br/>validator signatures<br/>(replacing BLS)"]
-        R4["Phase 4: data availability<br/>without KZG, blobs back"]
+        R1b["Phase 1b: audit, public<br/>testnet (hardening done)"]
+        R3["Phase 3c: aggregation for<br/>large validator sets<br/>(prototype)"]
     end
-    NOW --> R1b --> R2 --> R3 --> R4
+    NOW --> R1b --> R3
     style NOW fill:#dcf5e3,stroke:#1a7f37,color:#000
     style NEXT fill:#fff6e5,stroke:#b7791f,color:#000
 ```
 
-Details and the risk of each still-classical part: [docs/POST-QUANTUM.md](docs/POST-QUANTUM.md) §8 and §11.
+Details and the risk of each still-classical part: [docs/POST-QUANTUM.md](docs/POST-QUANTUM.md) §8 and §11; the node links (Phase 2): §12 and §13; blobs (Phase 4): §15.
+
+**Phase 3: validator signatures are post-quantum**
+([§14](docs/POST-QUANTUM.md#14-post-quantum-validator-signatures-phase-3)).
+Since 3b every validator signature (blocks, attestations, RANDAO, sync committee,
+deposits, exits) is ML-DSA-44, with a new deposit contract and new validator keys
+(`bin/ksarovar-valkeys`). It needs a new network: `devnets/phase3b` runs 4 nodes
+and 64 ML-DSA validators (`KSR_PROFILE=devnets/phase3b`, §14.5). ML-DSA
+signatures do not aggregate, so this fits networks up to about 10,000 validators
+(`bin/ksr-attsim`); 3c, aggregation for larger sets, is a research prototype.
+A network created before 3b keeps BLS and runs with the Phase 2 binaries.
+
+**Phase 4: blobs without KZG**
+([§15](docs/POST-QUANTUM.md#15-post-quantum-blobs-data-availability-without-kzg-phase-4)).
+Blob transactions come back as type `0x11`, signed with ML-DSA-44. Their data is
+committed with SHA-256 Merkle trees and a fold check instead of KZG, so a node
+that keeps only some columns can check its cells, and full nodes send fraud
+proofs for data that is close to valid. A network turns blobs on in its genesis
+(`PQ_BLOB_TIME`); `devnets/phase4b` runs 2 full and 2 sampling nodes. The
+default network has no blobs.
+
+**Phase 1b: hardening** (in progress). Done: the network recovers by itself
+after every node was stopped, the consensus client's test suite runs on
+ML-DSA sizes again (bugs it found are fixed), weak validator keys are refused,
+and both clients report version `ksr0.2.0`. The nodes also run in Docker
+(`deploy/docker`), and a separate validator kit (`validator-deployment`) lets
+outside operators join with their own server and keys (tested on one machine,
+[TEST-REPORT.md](docs/TEST-REPORT.md) §22–§23). Open: external audit, public
+testnet, multi-server and long-running tests.
 
 ### Trade-offs, stated plainly
 
@@ -205,8 +237,10 @@ Details and the risk of each still-classical part: [docs/POST-QUANTUM.md](docs/P
 * **ECDSA wallets can't sign.** MetaMask, hardware wallets, `cast send`,
   `forge create` and Hardhat deployments are replaced by the Ksarovar Wallet
   and `ksr-wallet`. All of them can still *read* the chain.
-* **Blob (type 3) and EIP-7702 (type 4) transactions are unavailable**, because
-  both are ECDSA formats.
+* **Ethereum's blob (type 3) and EIP-7702 (type 4) transactions are
+  unavailable**, because both are ECDSA formats. Blobs exist as the
+  post-quantum type `0x11` on networks that turn them on; EIP-7702 has no
+  post-quantum form yet.
 
 ---
 
@@ -222,7 +256,7 @@ Details and the risk of each still-classical part: [docs/POST-QUANTUM.md](docs/P
 | Consensus | Proof of stake (Ethereum Gasper: LMD-GHOST + Casper FFG), mainnet preset |
 | Forks active at genesis | Execution: up to Osaka, plus the Ksarovar post-quantum fork. Consensus: up to Fulu. (Amsterdam/Gloas are not scheduled.) |
 | Slot time | 12 s; 32 slots per epoch |
-| Clients | customised go-ethereum v1.17.11 (`ksarovar`) + Prysm v7.3.2, connected over the Engine API with JWT |
+| Clients | customised go-ethereum v1.17.11 (`ksarovar`) + Prysm v7.3.2 (beacon node with post-quantum peer identities, `ksarovar-beacon`), connected over the Engine API with JWT |
 | Local devnet | 4 nodes × (execution + beacon + validator), 64 validators (16 per node) |
 
 ---
@@ -234,15 +268,16 @@ the wallet, troubleshooting) are in **[docs/guides/](docs/guides/README.md)**.
 
 ```bash
 cd ksarovar
-scripts/install-deps.sh      # once: Go, Prysm, eth2-val-tools, Foundry (SHA-256 pinned, project-local)
-scripts/build.sh             # pinned Go 1.27.4 toolchain → bin/ksarovar + tools
+scripts/install-deps.sh      # once: Go, Prysm sources, Foundry (+ eth2-val-tools, unused since 3b) (SHA-256 pinned, project-local)
+scripts/build.sh             # pinned Go 1.27.5 toolchain → bin/ksarovar, bin/ksarovar-beacon + tools
 scripts/gen-keys.sh          # once: ML-DSA-44 accounts, validator mnemonic + keystores, deposit data
-scripts/gen-genesis.sh       # EL + CL genesis (genesis = now + 90 s), cross-checked (23 checks)
+scripts/gen-genesis.sh       # EL + CL genesis (genesis = now + 90 s), cross-checked (24 checks)
 scripts/net.sh init          # initialise node1..node4 data directories
 scripts/net.sh start         # start 12 processes (EL, beacon, validator per node)
 scripts/net.sh status        # peers, head, justified/finalized epochs
 tests/e2e/rpc-contracts.sh   # RPC, propagation, post-quantum transactions, ECDSA rejection, contracts
 tests/e2e/pq-verifier.sh     # wallet message signatures verified on chain (needs the wallet repo)
+tests/e2e/pq-p2p.sh          # every node link: hybrid post-quantum key exchange, ML-DSA-44 identities (Phase 2)
 # Browser wallet: load the QuantumProofLedger-Wallet folder in chrome://extensions
 scripts/net.sh stop
 ```
@@ -280,18 +315,24 @@ bin/ksr-wallet deploy --dev dev --artifact contracts/out/KsarovarGuestbook.sol/K
 ksarovar/
 ├── execution/geth/        Ksarovar fork of go-ethereum v1.17.11 (plain source copy, no git)
 ├── patches/               the complete Ksarovar diff against upstream (scripts/make-patch.sh)
-├── bin/                   ksarovar, Prysm (beacon-chain, validator, prysmctl), forge/cast, tools
+├── bin/                   ksarovar, Prysm (beacon-chain, validator, prysmctl), ksarovar-beacon/-validator/
+│                          -prysmctl/-valkeys (ML-DSA validators, Phase 3b), forge/cast, tools
 ├── tools/                 Go tools: ksr-keygen, ksr-genesis, ksr-check, ksr-p2pkeys, ksr-wallet (CLI),
-│                          internal/pqkeystore, internal/netcfg (+ tests)
+│                          (send, deploy, send-blob), ksr-attsim (Phase 3 cost model), internal/pqkeystore, internal/netcfg,
+│                          internal/pqvalidator (Phase 3 validator signatures),
+│                          internal/hbsig, internal/hashonion (Phase 3c prototypes) (+ tests)
 ├── configs/network/       values.env (single source of truth), allocations.json
 ├── configs/validators/    public validator data: deposit_data.json, accounts.json, assignments,
 │                          deposits/<set>.json (validators added after genesis)
 ├── configs/generated/     generated EL genesis, CL config + genesis state, p2p peer table
 ├── secrets/               private keys, mnemonics, passwords, JWT (mode 0700, never share)
 ├── network/nodeN/         runtime data and logs (el/, cl/, vc/, logs/)
-├── contracts/             Solidity: guestbook example, KsarovarSignatures (ML-DSA verify library), Foundry tests
+├── devnets/phase3b/       a whole second network (KSR_PROFILE): ML-DSA validators, own ports
+├── devnets/phase4b/       a network with post-quantum blobs (2 full, 2 sampling nodes), own ports
+├── contracts/             Solidity: guestbook example, KsarovarSignatures (ML-DSA verify library),
+│                          KsarovarDepositContract (ML-DSA validators, Phase 3b), Foundry tests
 ├── tests/e2e/             end-to-end scripts against the running network
-├── deploy/                systemd units, nginx RPC proxy, per-server settings example
+├── deploy/                systemd units, Docker (deploy/docker), nginx RPC proxy, per-server settings example
 ├── docs/guides/           step-by-step guides
 ├── docs/                  post-quantum design, wallet, architecture, operations, tokenomics, security, test report
 └── .toolchain/            pinned Go toolchain, module/build caches (project-local)
@@ -305,6 +346,8 @@ ksarovar/
 
 * [01 – Local setup](docs/guides/01-local-setup.md): the whole network on one computer
 * [02 – Production setup](docs/guides/02-production-setup.md): several servers, systemd, firewall, public RPC (not yet tested on real servers)
+* [Docker](deploy/docker/README.md): the node image, 4 validator nodes on one machine (`compose.yml`), or one node per server (`compose.node.yml`)
+* Validator kit (`validator-deployment`, a separate package): outside operators verify the network, make keys locally, join and stake with the official node image
 * [03 – Add a validator](docs/guides/03-add-validator.md): stake 32 KSR and add validators to a running network
 * [04 – Add a node](docs/guides/04-add-node.md): add a node to a running network
 * [05 – Operations and troubleshooting](docs/guides/05-operations-and-troubleshooting.md): daily checks, restart rules, backups, common problems
@@ -319,6 +362,7 @@ ksarovar/
 * [TOKENOMICS.md](docs/TOKENOMICS.md): supply accounting, fees, staking, rewards and penalties, and the open decisions
 * [SECURITY.md](docs/SECURITY.md): key management, RPC exposure, isolation, and the production checklist
 * [TEST-REPORT.md](docs/TEST-REPORT.md): what was tested, how, and the results
+* [AUDIT-REPORT.md](docs/AUDIT-REPORT.md): end-to-end audit of 2026-12-24: findings, fixes, open items and owner actions
 
 ---
 
@@ -330,5 +374,6 @@ to end ([TEST-REPORT.md](docs/TEST-REPORT.md)). **It is not production-ready
 yet.** Before a public launch, the items in [SECURITY.md](docs/SECURITY.md)
 must be completed: an external audit of the node changes and the wallet, gas
 re-benchmarks on production hardware, multi-machine deployment, and economic
-approval. Validator (BLS) and peer-to-peer cryptography are still classical;
-see the roadmap above.
+approval. Validator signatures are ML-DSA-44 on a Phase 3b network, and
+blobs use hash-based commitments on networks that turn them on (Phase 4);
+neither is audited yet. See the roadmap above.

@@ -17,7 +17,7 @@
    │ node1: EL+CL  │  │ node2: EL+CL  │  │ node3: EL+CL  │  │ node4: EL+CL  │
    │ + 16 validators│ │ + 16 validators│ │ + 16 validators│ │ + 16 validators│
    └───────────────┘  └───────────────┘  └───────────────┘  └───────────────┘
-            P2P only between servers: 30303/tcp (EL), 13000/tcp + 13100/udp (CL)
+            P2P only between servers: 30303/tcp (EL), 13100/udp (CL, QUIC)
 
    coordinator (your secure laptop/workstation): creates keys and genesis once,
    keeps the treasury key and all mnemonics OFFLINE. It runs no node.
@@ -90,7 +90,7 @@ for n in 1 2 3 4; do
   bin/ksr-p2pkeys -env configs/network/values.env -secrets secrets \
     -out configs/generated/p2p.json -node node$n -host 10.0.0.1$n
 done
-cat configs/generated/p2p.json      # check every IP and that ports are 30303 / 13000
+cat configs/generated/p2p.json      # check every IP, that ports are 30303 and 13100, and that every node has a pqid
 ```
 
 ### 1.5 Create the genesis
@@ -99,7 +99,7 @@ Do this when you are ready to set up the servers. The chain starts
 `GENESIS_DELAY_SECONDS` later:
 
 ```bash
-scripts/gen-genesis.sh             # must end with "23 passed, 0 failed"
+scripts/gen-genesis.sh             # must end with "24 passed, 0 failed"
 cat configs/generated/genesis-info.env
 ```
 
@@ -197,9 +197,8 @@ sudo ufw default deny incoming
 sudo ufw default allow outgoing
 sudo ufw allow OpenSSH
 for ip in 10.0.0.11 10.0.0.12 10.0.0.14; do        # the OTHER servers
-  sudo ufw allow from $ip to any port 30303 proto tcp   # execution P2P
-  sudo ufw allow from $ip to any port 13000 proto tcp   # beacon P2P
-  sudo ufw allow from $ip to any port 13100 proto udp   # beacon P2P (QUIC)
+  sudo ufw allow from $ip to any port 30303 proto tcp   # execution P2P (hybrid post-quantum RLPx)
+  sudo ufw allow from $ip to any port 13100 proto udp   # beacon P2P (QUIC, post-quantum TLS 1.3)
 done
 sudo ufw enable
 ```
@@ -246,12 +245,16 @@ the internet on that server. The node only offers the `eth`, `net`, `web3` and `
 ## Part 4 – Running it safely
 
 * **Restart one server at a time.** Wait until it has caught up (`net.sh status`) before the next.
-  **Never stop all nodes at once.** After a full stop of more than a few minutes, the
-  network may not restart on its own (guide 05).
+  Avoid stopping all nodes at once: finality pauses until they are back. Since
+  version `ksr0.2.0` the network does recover by itself after a full stop
+  (tested on one machine with outages of up to two epochs, guide 05); older
+  versions could stay stuck.
 * **One validator key = one running validator client.** When moving validators to another
   server, follow guide 05 "Move validators", including the slashing-protection export.
 * **Upgrades:** build the new version on each server (same SHA-256 everywhere),
-  then restart server by server.
+  then restart server by server. An upgrade that changes a consensus rule must
+  reach every server before it matters; for `ksr0.2.0` (refusal of weak
+  validator keys) upgrade all servers in one maintenance window.
 * **Backups:** the coordinator's `secrets/` (offline). Per server:
   `secrets/` and `network/nodeN/vc/` (the slashing-protection database). Chain data can always be re-synced.
 * **Monitoring:** each server serves metrics on `127.0.0.1:8080` (beacon) and

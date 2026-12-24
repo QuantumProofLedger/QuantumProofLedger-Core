@@ -142,7 +142,7 @@ func isLegacy(data []byte) bool {
 		return false
 	}
 	kind, content, _, err := rlp.Split(elems[2])
-	return err == nil && kind == rlp.String && len(content) > 1 && content[0] == types.BlobTxType
+	return err == nil && kind == rlp.String && len(content) > 1 && types.IsBlobTxType(content[0])
 }
 
 // finalize evicts all blobs belonging to a recently finalized block or older.

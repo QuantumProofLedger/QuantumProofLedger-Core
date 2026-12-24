@@ -158,6 +158,9 @@ func (tx *Transaction) PQPublicKey() []byte {
 	if inner, ok := tx.inner.(*PQTx); ok {
 		return common.CopyBytes(inner.PublicKey)
 	}
+	if inner, ok := tx.inner.(*PQBlobTx); ok {
+		return common.CopyBytes(inner.PublicKey)
+	}
 	return nil
 }
 
@@ -165,6 +168,9 @@ func (tx *Transaction) PQPublicKey() []byte {
 // transaction, or nil for any other transaction type.
 func (tx *Transaction) PQSignature() []byte {
 	if inner, ok := tx.inner.(*PQTx); ok {
+		return common.CopyBytes(inner.Signature)
+	}
+	if inner, ok := tx.inner.(*PQBlobTx); ok {
 		return common.CopyBytes(inner.Signature)
 	}
 	return nil

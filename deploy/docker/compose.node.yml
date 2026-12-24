@@ -1,0 +1,115 @@
+# ONE Ksarovar node per server, in Docker (production layout; Linux hosts).
+# The Docker equivalent of deploy/systemd: the same three processes with the same
+# command lines, on the host's network like the systemd units, so BIND_ADDRESS is the
+# server's private/VPN IP and the peer table is the network's real one
+# (configs/generated/p2p.json with every server's address, see docs/guides).
+#
+#   KSR_NODE=3 BIND_ADDRESS=10.0.0.13 docker compose -f deploy/docker/compose.node.yml up -d
+#
+# Put the settings in deploy/docker/.env on each server (see .env.example and README.md):
+#   KSR_NODE, BIND_ADDRESS, P2P_HOST, NETRESTRICT, KSR_SECRETS_DIR, ...
+# A server without validator keys runs only the execution client and beacon node:
+#   docker compose -f deploy/docker/compose.node.yml up -d el cl
+
+name: ksarovar-node${KSR_NODE:?set KSR_NODE to this server's node number}
+
+x-common: &common
+  image: ${KSR_IMAGE:-ksarovar-node:0.2.0}
+  pull_policy: ${KSR_PULL_POLICY:-never}   # built locally (ksarovar-docker.sh build); "missing" for a registry
+  network_mode: host
+  restart: unless-stopped
+  read_only: true
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  # KILL: tini (PID 1, root) must forward SIGTERM to the node process (uid 10001) so that
+  # `docker stop` shuts geth/prysm down cleanly; without it they are killed and lose state.
+  cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID, KILL]
+  tmpfs:
+    - /run/ksarovar:mode=0755,size=16m
+    - /tmp:mode=1777,size=256m
+    - /opt/ksarovar/.toolchain/home:mode=0755,uid=10001,gid=10001,size=16m
+  ulimits:
+    nofile: { soft: 65536, hard: 65536 }
+  logging:
+    driver: json-file
+    options: { max-size: "100m", max-file: "10" }
+  environment:
+    KSR_NODE: ${KSR_NODE}
+    PORT_OFFSET: "0"
+    BIND_ADDRESS: ${BIND_ADDRESS:?set BIND_ADDRESS to this server's private IP}
+    P2P_HOST: ${P2P_HOST:-${BIND_ADDRESS}}
+    NETRESTRICT: ${NETRESTRICT:?set NETRESTRICT to the CIDR of the node network, e.g. 10.0.0.0/24}
+    RPC_ADDRESS: 127.0.0.1                 # publish through deploy/nginx (TLS, rate limits) only
+    DEV_RPC_NODE: ${DEV_RPC_NODE:-}        # empty: no WebSocket / CORS "*" on servers
+    P2P_IDENTITY: ${KSR_P2P_IDENTITY:-strict}
+    FEE_RECIPIENT: ${FEE_RECIPIENT:-}
+    EXTRA_EL_FLAGS: ${KSR_EXTRA_EL_FLAGS:-}
+    EXTRA_CL_FLAGS: ${KSR_EXTRA_CL_FLAGS:-}
+    EXTRA_VC_FLAGS: ${KSR_EXTRA_VC_FLAGS:-}
+
+volumes:
+  data: { name: "ksarovar-node${KSR_NODE}-data" }
+
+services:
+  el:
+    <<: *common
+    command: ["el"]
+    stop_grace_period: 5m
+    volumes:
+      - { type: bind, source: "${KSR_VALUES_ENV:-../../configs/network/values.env}", target: /config/values.env, read_only: true }
+      - { type: bind, source: "${KSR_GENERATED_DIR:-../../configs/generated}", target: /config/generated, read_only: true }
+      - { type: bind, source: "${KSR_VALIDATORS_DIR:-../../configs/validators}", target: /config/validators, read_only: true }
+      - { type: bind, source: "${KSR_SECRETS_DIR:-../../secrets}/p2p/node${KSR_NODE}", target: "/run/secrets-src/p2p/node${KSR_NODE}", read_only: true }
+      - { type: bind, source: "${KSR_SECRETS_DIR:-../../secrets}/jwt/node${KSR_NODE}.hex", target: "/run/secrets-src/jwt/node${KSR_NODE}.hex", read_only: true }
+      - { type: volume, source: data, target: /data }
+    healthcheck:
+      test: ["CMD", "/opt/ksarovar/deploy/docker/healthcheck.sh", "el"]
+      interval: 15s
+      timeout: 6s
+      retries: 4
+      start_period: 60s
+    deploy:
+      resources:
+        limits: { memory: "${KSR_EL_MEMORY:-4g}" }
+  cl:
+    <<: *common
+    command: ["cl"]
+    stop_grace_period: 3m
+    depends_on: { el: { condition: service_healthy } }
+    volumes:
+      - { type: bind, source: "${KSR_VALUES_ENV:-../../configs/network/values.env}", target: /config/values.env, read_only: true }
+      - { type: bind, source: "${KSR_GENERATED_DIR:-../../configs/generated}", target: /config/generated, read_only: true }
+      - { type: bind, source: "${KSR_VALIDATORS_DIR:-../../configs/validators}", target: /config/validators, read_only: true }
+      - { type: bind, source: "${KSR_SECRETS_DIR:-../../secrets}/p2p/node${KSR_NODE}", target: "/run/secrets-src/p2p/node${KSR_NODE}", read_only: true }
+      - { type: bind, source: "${KSR_SECRETS_DIR:-../../secrets}/jwt/node${KSR_NODE}.hex", target: "/run/secrets-src/jwt/node${KSR_NODE}.hex", read_only: true }
+      - { type: volume, source: data, target: /data }
+    healthcheck:
+      test: ["CMD", "/opt/ksarovar/deploy/docker/healthcheck.sh", "cl"]
+      interval: 15s
+      timeout: 6s
+      retries: 4
+      start_period: 90s
+    deploy:
+      resources:
+        limits: { memory: "${KSR_CL_MEMORY:-4g}" }
+  vc:
+    <<: *common
+    command: ["vc"]
+    stop_grace_period: 1m
+    depends_on: { cl: { condition: service_healthy } }
+    volumes:
+      - { type: bind, source: "${KSR_VALUES_ENV:-../../configs/network/values.env}", target: /config/values.env, read_only: true }
+      - { type: bind, source: "${KSR_GENERATED_DIR:-../../configs/generated}", target: /config/generated, read_only: true }
+      - { type: bind, source: "${KSR_VALIDATORS_DIR:-../../configs/validators}", target: /config/validators, read_only: true }
+      - { type: bind, source: "${KSR_SECRETS_DIR:-../../secrets}/validators/node${KSR_NODE}/assigned/prysm", target: "/run/secrets-src/validators/node${KSR_NODE}/assigned/prysm", read_only: true }
+      - { type: bind, source: "${KSR_SECRETS_DIR:-../../secrets}/validators/node${KSR_NODE}/wallet-password.txt", target: "/run/secrets-src/validators/node${KSR_NODE}/wallet-password.txt", read_only: true }
+      - { type: volume, source: data, target: /data }
+    healthcheck:
+      test: ["CMD", "/opt/ksarovar/deploy/docker/healthcheck.sh", "vc"]
+      interval: 20s
+      timeout: 6s
+      retries: 4
+      start_period: 60s
+    deploy:
+      resources:
+        limits: { memory: "${KSR_VC_MEMORY:-1g}" }

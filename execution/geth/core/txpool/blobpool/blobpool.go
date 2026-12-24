@@ -132,6 +132,7 @@ type blobTxMeta struct {
 	hash    common.Hash   // Transaction hash to maintain the lookup table
 	vhashes []common.Hash // Blob versioned hashes to maintain the lookup table
 	version byte          // Blob transaction version to determine proof type
+	kind    byte          // Transaction type: BlobTxType or (Ksarovar) PQBlobTxType
 
 	announced bool // Whether the tx has been announced to listeners
 
@@ -351,6 +352,7 @@ func newBlobTxMeta(id uint64, storageSize uint32, ptx *BlobTxForPool) *blobTxMet
 		hash:            ptx.Tx.Hash(),
 		vhashes:         ptx.Tx.BlobHashes(),
 		version:         ptx.CellSidecar.Version,
+		kind:            ptx.Tx.Type(),
 		id:              id,
 		storageSize:     storageSize,
 		size:            ptx.txSize(),
@@ -665,7 +667,7 @@ func (p *BlobPool) Filter(tx *types.Transaction) bool {
 
 // FilterType returns whether the blob pool supports the given transaction type.
 func (p *BlobPool) FilterType(kind byte) bool {
-	return kind == types.BlobTxType
+	return types.IsBlobTxType(kind)
 }
 
 // Init sets the gas price needed to keep a transaction in the pool and the chain
@@ -1645,7 +1647,7 @@ func (p *BlobPool) SetGasTip(tip *big.Int) {
 func (p *BlobPool) ValidateTxBasics(tx *types.Transaction) error {
 	opts := &txpool.ValidationOptions{
 		Config:       p.chain.Config(),
-		Accept:       1 << types.BlobTxType,
+		Accept:       1<<types.BlobTxType | 1<<types.PQBlobTxType,
 		MaxSize:      txMaxSize,
 		MinTip:       p.gasTip.Load().ToBig(),
 		MaxBlobCount: maxBlobsPerTx,
@@ -1882,8 +1884,10 @@ func (p *BlobPool) GetMetadata(hash common.Hash) *txpool.TxMetadata {
 	if !ok {
 		return nil
 	}
+	// Ksarovar: the real type. Announcing a 0x11 transaction as type 3 makes
+	// every peer drop it as a type mismatch.
 	return &txpool.TxMetadata{
-		Type:            types.BlobTxType,
+		Type:            meta.kind,
 		Size:            meta.size,
 		SizeWithoutBlob: meta.sizeWithoutBlob,
 	}

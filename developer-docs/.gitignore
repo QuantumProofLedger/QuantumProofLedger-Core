@@ -1,6 +1,18 @@
+# Dependencies and build output
 node_modules/
 build/
 .docusaurus/
 .cache-loader/
-.DS_Store
+
+# Settings: never commit
+.env
+.env.*
+!.env.example
+
+# Logs
+*.log
 npm-debug.log*
+
+# OS files
+.DS_Store
+._*

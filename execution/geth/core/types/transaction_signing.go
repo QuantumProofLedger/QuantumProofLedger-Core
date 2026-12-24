@@ -41,6 +41,8 @@ type sigCache struct {
 func MakeSigner(config *params.ChainConfig, blockNumber *big.Int, blockTime uint64) Signer {
 	var signer Signer
 	switch {
+	case config.IsPQBlob(blockNumber, blockTime):
+		signer = NewPostQuantumBlobSigner(config.ChainID)
 	case config.IsPostQuantum(blockNumber, blockTime):
 		signer = NewPostQuantumSigner(config.ChainID)
 	case config.IsPrague(blockNumber, blockTime):
@@ -72,12 +74,18 @@ func LatestSigner(config *params.ChainConfig) Signer {
 	var signer Signer
 	if config.ChainID != nil {
 		switch {
+		case config.PostQuantumTime != nil && *config.PostQuantumTime == 0 && config.PQBlobTime != nil:
+			// Post-quantum from genesis, post-quantum blobs scheduled.
+			signer = NewPostQuantumBlobSigner(config.ChainID)
 		case config.PostQuantumTime != nil && *config.PostQuantumTime == 0:
 			// Post-quantum from genesis: secp256k1 transactions are never valid.
 			signer = NewPostQuantumSigner(config.ChainID)
 		case config.PostQuantumTime != nil:
 			// Post-quantum fork scheduled later: accept both until it activates.
 			signer = NewPostQuantumTransitionSigner(config.ChainID)
+			if config.PQBlobTime != nil {
+				signer.(*modernSigner).txtypes.set(PQBlobTxType)
+			}
 		case config.PragueTime != nil:
 			signer = NewPragueSigner(config.ChainID)
 		case config.CancunTime != nil:
@@ -273,6 +281,9 @@ func (s *modernSigner) Sender(tx *Transaction) (common.Address, error) {
 	if tt == PQTxType {
 		return pqSender(tx, s.Hash(tx))
 	}
+	if tt == PQBlobTxType {
+		return pqBlobSender(tx, s.Hash(tx))
+	}
 	// 'modern' txs are defined to use 0 and 1 as their recovery
 	// id, add 27 to become equivalent to unprotected Homestead signatures.
 	V, R, S := tx.RawSignatureValues()
@@ -288,7 +299,7 @@ func (s *modernSigner) SignatureValues(tx *Transaction, sig []byte) (R, S, V *bi
 	if tt == LegacyTxType {
 		return s.legacy.SignatureValues(tx, sig)
 	}
-	if tt == PQTxType {
+	if tt == PQTxType || tt == PQBlobTxType {
 		return nil, nil, nil, ErrPQSignerRequired
 	}
 	// Check that chain ID of tx matches the signer. We also accept ID zero here,
@@ -322,6 +333,15 @@ func NewPostQuantumSigner(chainId *big.Int) Signer {
 	s := newModernSigner(chainId, forks.Prague).(*modernSigner)
 	s.txtypes = txtypeSet{}
 	s.txtypes.set(PQTxType)
+	return s
+}
+
+// NewPostQuantumBlobSigner returns the Ksarovar signer from the post-quantum
+// blob fork (Phase 4a) on: ML-DSA-44 signed transactions (PQTxType) and
+// post-quantum blob transactions (PQBlobTxType), nothing else.
+func NewPostQuantumBlobSigner(chainId *big.Int) Signer {
+	s := NewPostQuantumSigner(chainId).(*modernSigner)
+	s.txtypes.set(PQBlobTxType)
 	return s
 }
 

@@ -187,6 +187,25 @@ func (tx *Transaction) MarshalJSON() ([]byte, error) {
 		enc.AccessList = &itx.AccessList
 		enc.PublicKey = (*hexutil.Bytes)(&itx.PublicKey)
 		enc.PQSignature = (*hexutil.Bytes)(&itx.Signature)
+
+	case *PQBlobTx:
+		enc.ChainID = (*hexutil.Big)(itx.ChainID.ToBig())
+		enc.Nonce = (*hexutil.Uint64)(&itx.Nonce)
+		enc.Gas = (*hexutil.Uint64)(&itx.Gas)
+		enc.MaxFeePerGas = (*hexutil.Big)(itx.GasFeeCap.ToBig())
+		enc.MaxPriorityFeePerGas = (*hexutil.Big)(itx.GasTipCap.ToBig())
+		enc.MaxFeePerBlobGas = (*hexutil.Big)(itx.BlobFeeCap.ToBig())
+		enc.Value = (*hexutil.Big)(itx.Value.ToBig())
+		enc.Input = (*hexutil.Bytes)(&itx.Data)
+		enc.AccessList = &itx.AccessList
+		enc.BlobVersionedHashes = itx.BlobHashes
+		enc.To = tx.To()
+		enc.PublicKey = (*hexutil.Bytes)(&itx.PublicKey)
+		enc.PQSignature = (*hexutil.Bytes)(&itx.Signature)
+		if sidecar := itx.Sidecar; sidecar != nil {
+			enc.Blobs = sidecar.Blobs
+			enc.Commitments = sidecar.Commitments
+		}
 	}
 	return json.Marshal(&enc)
 }
@@ -572,6 +591,79 @@ func (tx *Transaction) UnmarshalJSON(input []byte) error {
 			return errors.New("missing required field 'pqSignature' in transaction")
 		}
 		itx.Signature = *dec.PQSignature
+
+	case PQBlobTxType:
+		var itx PQBlobTx
+		inner = &itx
+		if dec.ChainID == nil {
+			return errors.New("missing required field 'chainId' in transaction")
+		}
+		var overflow bool
+		itx.ChainID, overflow = uint256.FromBig(dec.ChainID.ToInt())
+		if overflow {
+			return errors.New("'chainId' value overflows uint256")
+		}
+		if dec.Nonce == nil {
+			return errors.New("missing required field 'nonce' in transaction")
+		}
+		itx.Nonce = uint64(*dec.Nonce)
+		if dec.To == nil {
+			return errors.New("missing required field 'to' in transaction")
+		}
+		itx.To = *dec.To
+		if dec.Gas == nil {
+			return errors.New("missing required field 'gas' for txdata")
+		}
+		itx.Gas = uint64(*dec.Gas)
+		if dec.MaxPriorityFeePerGas == nil {
+			return errors.New("missing required field 'maxPriorityFeePerGas' for txdata")
+		}
+		if itx.GasTipCap, overflow = uint256.FromBig((*big.Int)(dec.MaxPriorityFeePerGas)); overflow {
+			return errors.New("'maxPriorityFeePerGas' value overflows uint256")
+		}
+		if dec.MaxFeePerGas == nil {
+			return errors.New("missing required field 'maxFeePerGas' for txdata")
+		}
+		if itx.GasFeeCap, overflow = uint256.FromBig((*big.Int)(dec.MaxFeePerGas)); overflow {
+			return errors.New("'maxFeePerGas' value overflows uint256")
+		}
+		if dec.MaxFeePerBlobGas == nil {
+			return errors.New("missing required field 'maxFeePerBlobGas' for txdata")
+		}
+		if itx.BlobFeeCap, overflow = uint256.FromBig((*big.Int)(dec.MaxFeePerBlobGas)); overflow {
+			return errors.New("'maxFeePerBlobGas' value overflows uint256")
+		}
+		if dec.Value == nil {
+			return errors.New("missing required field 'value' in transaction")
+		}
+		if itx.Value, overflow = uint256.FromBig((*big.Int)(dec.Value)); overflow {
+			return errors.New("'value' value overflows uint256")
+		}
+		if dec.Input == nil {
+			return errors.New("missing required field 'input' in transaction")
+		}
+		itx.Data = *dec.Input
+		if dec.AccessList != nil {
+			itx.AccessList = *dec.AccessList
+		}
+		if len(dec.BlobVersionedHashes) == 0 {
+			return errors.New("missing required field 'blobVersionedHashes' in transaction")
+		}
+		itx.BlobHashes = dec.BlobVersionedHashes
+		if dec.PublicKey == nil {
+			return errors.New("missing required field 'pqPublicKey' in transaction")
+		}
+		itx.PublicKey = *dec.PublicKey
+		if dec.PQSignature == nil {
+			return errors.New("missing required field 'pqSignature' in transaction")
+		}
+		itx.Signature = *dec.PQSignature
+		if len(dec.Blobs) > 0 {
+			if len(dec.Proofs) != 0 {
+				return errors.New("post-quantum blob transaction must not carry proofs")
+			}
+			itx.Sidecar = &BlobTxSidecar{Version: BlobSidecarVersionPQ, Blobs: dec.Blobs, Commitments: dec.Commitments}
+		}
 
 	default:
 		return ErrTxTypeNotSupported
